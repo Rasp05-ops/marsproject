@@ -11,7 +11,7 @@ load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.data import CAFETERIA_TIMINGS, COURSES, EVENTS, LIBRARY_BOOKS, MENU, NOTICES, PROFILE
+from app.data import MOCK_COURSES, MENU, PROFILE
 from app.mcp_servers import SERVERS
 from app.mcp_servers.academics import academics_server
 from app.mcp_servers.cafeteria import cafeteria_server
@@ -84,18 +84,19 @@ def health() -> dict[str, str]:
 @app.get("/api/dashboard")
 def dashboard() -> dict[str, Any]:
     academics = academics_server.summary()
+    library = library_server.stats()
     return {
         "profile": PROFILE,
         "stats": {
-            "books_borrowed": len([book for book in LIBRARY_BOOKS if book["status"] == "borrowed"]),
-            "events_this_week": len(EVENTS),
+            "books_borrowed": library["borrowed"],
+            "events_this_week": events_server.count_this_week(),
             "average_attendance": academics["average_attendance"],
-            "pending_notices": len([notice for notice in NOTICES if notice["urgent"]]),
+            "pending_notices": 0,
+            "data_source": "mock",
         },
-        "library": library_server.stats(),
-        "lunch": cafeteria_server.get_menu("lunch"),
-        "upcoming_events": events_server.list_events(limit=3),
-        "recent_notices": notices_server.list_notices(limit=4),
+        "library": library,
+        "lunch": cafeteria_server.get_menu("lunch") if MENU.get("lunch") else None,
+        "upcoming_events": events_server.list_upcoming_events(limit=3),
         "academics": academics,
     }
 
@@ -103,7 +104,7 @@ def dashboard() -> dict[str, Any]:
 @app.get("/api/library/books", response_model=list[Book])
 def list_books(
     query: str | None = Query(default=None),
-    status: str | None = Query(default=None, pattern="^(available|borrowed|reserved)$"),
+    status: str | None = Query(default=None, pattern="^(available|borrowed|reserved|unknown)$"),
 ) -> list[dict]:
     if USE_MICROSERVICES:
         url = f"{MCP_BASES['library']}/search"
@@ -118,7 +119,7 @@ def list_books(
 
 
 @app.get("/api/library/stats")
-def library_stats() -> dict[str, int]:
+def library_stats() -> dict[str, int | str]:
     if USE_MICROSERVICES:
         url = f"{MCP_BASES['library']}/stats"
         resp = _http_request_with_retries("GET", url)
@@ -128,30 +129,10 @@ def library_stats() -> dict[str, int]:
 
 @app.post("/api/library/books/{book_id}/reserve")
 def reserve_book(book_id: str) -> dict[str, Any]:
-    if USE_MICROSERVICES:
-        url = f"{MCP_BASES['library']}/books/{book_id}/reserve"
-        try:
-            resp = _http_request_with_retries("POST", url)
-            return resp.json()
-        except httpx.HTTPStatusError as e:
-            if e.response.status_code == 409:
-                import json
-                try: 
-                    detail = e.response.json().get("detail", "Conflict")
-                except: 
-                    detail = e.response.text
-                raise HTTPException(status_code=409, detail=detail)
-            elif e.response.status_code == 404:
-                raise HTTPException(status_code=404, detail="Book not found.")
-            raise HTTPException(status_code=500, detail=str(e))
-
-    existing = next((book for book in LIBRARY_BOOKS if book["id"] == book_id), None)
-    if existing is None:
-        raise HTTPException(status_code=404, detail="Book not found.")
-    book = library_server.reserve(book_id)
-    if book is None:
-        raise HTTPException(status_code=409, detail="Only available books can be reserved.")
-    return {"message": "Book reserved successfully.", "book": book}
+    raise HTTPException(
+        status_code=501,
+        detail="Online reservations are not supported. Sign in to the MGCL OPAC to manage library requests.",
+    )
 
 
 @app.get("/api/cafeteria/menu/{meal}", response_model=MenuResponse)
@@ -168,12 +149,8 @@ def get_all_menus() -> dict:
     if USE_MICROSERVICES:
         url = f"{MCP_BASES['cafeteria']}/menus"
         resp = _http_request_with_retries("GET", url)
-        data = resp.json()
-        return {
-            "menus": {k: v["items"] for k, v in data.items()},
-            "timings": {k: v["timing"] for k, v in data.items()}
-        }
-    return {"menus": MENU, "timings": CAFETERIA_TIMINGS}
+        return resp.json()
+    return cafeteria_server.all_menus()
 
 
 @app.get("/api/events", response_model=list[Event])
@@ -201,7 +178,7 @@ def academics_summary() -> dict:
 
 @app.get("/api/academics/courses", response_model=list[Course])
 def list_courses() -> list[dict]:
-    return COURSES
+    return MOCK_COURSES
 
 
 @app.get("/api/academics/low-attendance", response_model=list[Course])
@@ -233,7 +210,7 @@ def assistant_query(payload: AssistantRequest) -> dict[str, Any]:
 
 
 @app.get("/api/mcp/library/search")
-def mcp_library_search(query: str | None = None, status: str | None = Query(default=None, pattern="^(available|borrowed|reserved)$")) -> list[dict]:
+def mcp_library_search(query: str | None = None, status: str | None = Query(default=None, pattern="^(available|borrowed|reserved|unknown)$")) -> list[dict]:
     return SERVERS["library.search_books"](query=query, status=status)
 
 

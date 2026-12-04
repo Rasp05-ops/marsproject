@@ -3,65 +3,143 @@ from __future__ import annotations
 from datetime import date
 
 
-LIBRARY_BOOKS = [
-    {"id": "book-001", "title": "Introduction to Algorithms", "author": "CLRS", "status": "available", "due": None},
-    {"id": "book-002", "title": "The Pragmatic Programmer", "author": "Hunt & Thomas", "status": "borrowed", "due": "2026-06-18"},
-    {"id": "book-003", "title": "Designing Data-Intensive Apps", "author": "Martin Kleppmann", "status": "available", "due": None},
-    {"id": "book-004", "title": "Clean Code", "author": "Robert Martin", "status": "reserved", "due": "2026-06-15"},
-    {"id": "book-005", "title": "Deep Learning", "author": "Goodfellow et al.", "status": "available", "due": None},
-    {"id": "book-006", "title": "Operating System Concepts", "author": "Silberschatz", "status": "borrowed", "due": "2026-06-20"},
+MOCK_DATA_NOTICE = "MOCK DATA: for demonstration only; this is not official IIT Roorkee information."
+
+MOCK_BOOKS = [
+    {
+        "id": "mock-book-001",
+        "title": "Sample Algorithms Textbook (mock)",
+        "author": "Demo Author",
+        "status": "available",
+        "due": None,
+        "url": None,
+        "availability": "MOCK DATA — not actual MGCL stock.",
+        "data_source": "mock",
+    },
+    {
+        "id": "mock-book-002",
+        "title": "Sample Systems Design Book (mock)",
+        "author": "Demo Author",
+        "status": "borrowed",
+        "due": None,
+        "url": None,
+        "availability": "MOCK DATA — not actual MGCL stock.",
+        "data_source": "mock",
+    },
+    {
+        "id": "mock-book-003",
+        "title": "Sample Data Science Handbook (mock)",
+        "author": "Demo Author",
+        "status": "reserved",
+        "due": None,
+        "url": None,
+        "availability": "MOCK DATA — not actual MGCL stock.",
+        "data_source": "mock",
+    },
 ]
 
-MENU = {
-    "breakfast": ["Poha + Chai", "Idli Sambar", "Bread Butter Jam", "Banana"],
-    "lunch": ["Dal Makhani", "Rajma Chawal", "Roti + Sabzi", "Salad + Curd"],
-    "snacks": ["Samosa", "Chai / Coffee", "Biscuits"],
-    "dinner": ["Paneer Butter Masala", "Jeera Rice", "Chapati", "Kheer"],
+MENU = {}
+
+CAFETERIA_TIMINGS = {}
+
+MOCK_MENU = {
+    "breakfast": ["Poha (mock)", "Idli sambar (mock)", "Fruit (mock)"],
+    "lunch": ["Rice and dal (mock)", "Roti and seasonal vegetables (mock)", "Curd (mock)"],
+    "snacks": ["Tea (mock)", "Samosa (mock)"],
+    "dinner": ["Rice and paneer curry (mock)", "Roti and vegetables (mock)"],
 }
 
-CAFETERIA_TIMINGS = {
-    "breakfast": "7:30 AM - 9:30 AM",
-    "lunch": "12:30 PM - 2:30 PM",
-    "snacks": "4:30 PM - 6:00 PM",
-    "dinner": "7:30 PM - 9:30 PM",
+MOCK_CAFETERIA_TIMINGS = {
+    "breakfast": "7:30 AM - 9:30 AM (mock)",
+    "lunch": "12:30 PM - 2:30 PM (mock)",
+    "snacks": "4:30 PM - 6:00 PM (mock)",
+    "dinner": "7:30 PM - 9:30 PM (mock)",
 }
 
 EVENTS = [
-    {"id": "event-001", "name": "ML Workshop: LangGraph Hands-on", "org": "SDSLabs", "date": "2026-06-14", "time": "3:00 PM", "venue": "LHC 101", "tag": "Tech"},
-    {"id": "event-002", "name": "Robotics Club Open Session", "org": "Robocon", "date": "2026-06-15", "time": "5:00 PM", "venue": "Electronics Lab", "tag": "Tech"},
-    {"id": "event-003", "name": "Cognizance Final Ceremony", "org": "Technical Council", "date": "2026-06-16", "time": "6:00 PM", "venue": "Convocation Hall", "tag": "Fest"},
-    {"id": "event-004", "name": "Hindi Debate Competition", "org": "Cultural Council", "date": "2026-06-17", "time": "4:00 PM", "venue": "SAC Auditorium", "tag": "Cultural"},
-    {"id": "event-005", "name": "Entrepreneurship Summit", "org": "E-Cell", "date": "2026-06-19", "time": "10:00 AM", "venue": "IIC Hall", "tag": "Career"},
-    {"id": "event-006", "name": "Photography Walk: Campus", "org": "PhotoClub", "date": "2026-06-21", "time": "6:30 AM", "venue": "Main Gate", "tag": "Cultural"},
+    {
+        "id": "iitr-sangram-2026",
+        "name": "Sangram",
+        "org": "IIT Roorkee",
+        "date": "2026-10-03",
+        "time": "3-4 October 2026",
+        "venue": "IIT Roorkee",
+        "tag": "Institute",
+        "url": "https://iitr.ac.in/Academics/static/Calendar/Autumn%202026-27/Autumn_Calander_2026-27_All_Programme_other_than_MBA.pdf",
+        "data_source": "official_static",
+    },
+    {
+        "id": "iitr-thomso-2026",
+        "name": "Thomso",
+        "org": "IIT Roorkee",
+        "date": "2026-10-09",
+        "time": "9-11 October 2026",
+        "venue": "IIT Roorkee",
+        "tag": "Institute",
+        "url": "https://iitr.ac.in/Academics/static/Calendar/Autumn%202026-27/Autumn_Calander_2026-27_All_Programme_other_than_MBA.pdf",
+        "data_source": "official_static",
+    },
+    {
+        "id": "iitr-foundation-day-2026",
+        "name": "Institute Foundation Day",
+        "org": "IIT Roorkee",
+        "date": "2026-11-25",
+        "time": "All day",
+        "venue": "IIT Roorkee",
+        "tag": "Institute",
+        "url": "https://iitr.ac.in/Academics/static/Calendar/Autumn%202026-27/Autumn_Calander_2026-27_All_Programme_other_than_MBA.pdf",
+        "data_source": "official_static",
+    },
 ]
 
-NOTICES = [
-    {"id": "notice-001", "title": "End-Sem Examination Schedule Released", "from": "Academic Section", "date": "2026-06-12", "urgent": True},
-    {"id": "notice-002", "title": "Last Date for Fee Payment: June 20", "from": "Accounts Section", "date": "2026-06-11", "urgent": True},
-    {"id": "notice-003", "title": "Library Returns Due Before Exams", "from": "Central Library", "date": "2026-06-10", "urgent": False},
-    {"id": "notice-004", "title": "Hostel Allotment for New Students", "from": "Hostel Office", "date": "2026-06-09", "urgent": False},
-    {"id": "notice-005", "title": "Scholarship Form Submission Open", "from": "Welfare Section", "date": "2026-06-08", "urgent": False},
+MOCK_NOTICES = [
+    {
+        "id": "mock-notice-001",
+        "title": "DEMO: Sample campus announcement",
+        "from": "CampusIQ mock data",
+        "date": date.today().isoformat(),
+        "urgent": False,
+        "url": None,
+        "data_source": "mock",
+    },
+    {
+        "id": "mock-notice-002",
+        "title": "DEMO: Sample student services reminder",
+        "from": "CampusIQ mock data",
+        "date": date.today().isoformat(),
+        "urgent": False,
+        "url": None,
+        "data_source": "mock",
+    },
 ]
 
-COURSES = [
-    {"code": "CS-301", "name": "Algorithms", "prof": "Dr. Mehta", "attendance": 82, "grade": "A"},
-    {"code": "CS-305", "name": "Operating Systems", "prof": "Dr. Singh", "attendance": 76, "grade": "B+"},
-    {"code": "CS-309", "name": "Machine Learning", "prof": "Dr. Rao", "attendance": 91, "grade": "A+"},
-    {"code": "MA-201", "name": "Probability & Stats", "prof": "Dr. Sharma", "attendance": 68, "grade": "B"},
-    {"code": "HSS-203", "name": "Economics", "prof": "Dr. Verma", "attendance": 88, "grade": "A"},
+MOCK_COURSES = [
+    {"code": "DEMO-101", "name": "Sample Algorithms", "prof": "Demo Faculty", "attendance": 82, "grade": "A", "data_source": "mock"},
+    {"code": "DEMO-205", "name": "Sample Systems", "prof": "Demo Faculty", "attendance": 74, "grade": "B+", "data_source": "mock"},
+    {"code": "DEMO-310", "name": "Sample Data Science", "prof": "Demo Faculty", "attendance": 91, "grade": "A-", "data_source": "mock"},
 ]
+
+MOCK_STUDENT_PROFILE = {
+    "name": "Demo Student",
+    "institute": "IIT Roorkee",
+    "program": "Sample programme",
+    "semester": "Autumn 2026-27",
+    "today": date.today().isoformat(),
+    "cgpa": 8.2,
+    "data_source": "mock",
+}
 
 EXAMS = [
-    {"course_code": "CS-301", "course": "Algorithms", "date": "2026-06-24", "time": "9:00 AM"},
-    {"course_code": "MA-201", "course": "Probability & Stats", "date": "2026-06-25", "time": "9:00 AM"},
-    {"course_code": "CS-309", "course": "Machine Learning", "date": "2026-06-27", "time": "2:00 PM"},
+    {"course_code": "MIDTERM", "course": "Mid-term examinations", "date": "2026-09-10", "time": "through 2026-09-15"},
+    {"course_code": "ENDTERM", "course": "End-term examinations", "date": "2026-11-13", "time": "through 2026-11-24"},
+    {"course_code": "REEXAM", "course": "Re-examination / second examination", "date": "2027-01-11", "time": "through 2027-01-13"},
 ]
 
 PROFILE = {
-    "name": "Anirudh",
+    "name": "IIT Roorkee",
     "institute": "IIT Roorkee",
-    "program": "B.Tech CSE",
-    "semester": "5th Sem",
-    "today": date(2026, 6, 13).isoformat(),
-    "cgpa": 8.7,
+    "program": "Public institute calendar",
+    "semester": "Autumn 2026-27",
+    "today": date.today().isoformat(),
+    "cgpa": None,
 }

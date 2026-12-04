@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
+const MGCL_OPAC_SEARCH = "http://opac.mgcl.iitr.ac.in/cgi-bin/koha/opac-search.pl";
 
 const NAV_ITEMS = [
   { id: "home", icon: "ti-home", label: "Home" },
@@ -16,12 +17,14 @@ const TAG_COLORS = {
   Fest: { bg: "#3B1F5A", color: "#C084FC" },
   Cultural: { bg: "#1F3D2A", color: "#6EE7A0" },
   Career: { bg: "#3D2A1A", color: "#FDBA74" },
+  Institute: { bg: "#1F3D2A", color: "#6EE7A0" },
 };
 
 const statusColors = {
   available: { bg: "#0F3D28", color: "#4ADE80" },
   borrowed: { bg: "#3D1A10", color: "#FB923C" },
   reserved: { bg: "#1A2A3D", color: "#60A5FA" },
+  unknown: { bg: "#1E293B", color: "#94A3B8" },
 };
 
 const toolLabels = {
@@ -56,6 +59,11 @@ function formatDate(value, fallback = "") {
   const date = new Date(`${value}T00:00:00`);
   if (Number.isNaN(date.getTime())) return value;
   return date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
+function formatExamWindow(exam) {
+  const endDate = exam.time?.startsWith("through ") ? formatDate(exam.time.slice("through ".length)) : "";
+  return endDate ? `${formatDate(exam.date)}–${endDate}` : `${formatDate(exam.date)} at ${exam.time}`;
 }
 
 function formatFullDate(value) {
@@ -93,7 +101,7 @@ export default function App() {
   const [provider, setProvider] = useState(localStorage.getItem("llm_provider") || "");
   const [llmStatus, setLlmStatus] = useState({ mode: "unknown", provider: "none" });
   const [messages, setMessages] = useState([
-    { role: "ai", text: "Hey! I'm connected to the campus backend now. Ask about books, menus, events, attendance, exams, fees, or notices." },
+    { role: "ai", text: "I can search the public MGCL catalog, check institute calendar dates, and find official academic notices. Any fallback demo results are labeled MOCK DATA." },
   ]);
   const [input, setInput] = useState("");
   const [typing, setTyping] = useState(false);
@@ -101,36 +109,54 @@ export default function App() {
   const [libSearch, setLibSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [reservingId, setReservingId] = useState("");
+  const [sourceErrors, setSourceErrors] = useState([]);
+  const [libraryLoading, setLibraryLoading] = useState(false);
+  const [libraryError, setLibraryError] = useState("");
   const [dashboard, setDashboard] = useState(null);
   const [books, setBooks] = useState([]);
-  const [libraryStats, setLibraryStats] = useState({ available: 0, borrowed: 0, reserved: 0 });
+  const [libraryStats, setLibraryStats] = useState({ available: null, borrowed: null, reserved: null });
   const [menus, setMenus] = useState({});
   const [timings, setTimings] = useState({});
+  const [menuStatus, setMenuStatus] = useState({ status: "unavailable", message: "" });
   const [events, setEvents] = useState([]);
-  const [academics, setAcademics] = useState({ profile: {}, cgpa: 0, average_attendance: 0, courses: [], exams: [] });
+  const [academics, setAcademics] = useState({ profile: {}, cgpa: null, average_attendance: null, courses: [], exams: [] });
   const [notices, setNotices] = useState([]);
   const chatEnd = useRef(null);
 
   async function loadCampusData() {
     setError("");
-    const [dashboardData, booksData, statsData, menuData, eventsData, academicsData, noticesData] = await Promise.all([
-      fetchJSON("/api/dashboard"),
-      fetchJSON("/api/library/books"),
-      fetchJSON("/api/library/stats"),
-      fetchJSON("/api/cafeteria/menu"),
-      fetchJSON("/api/events"),
-      fetchJSON("/api/academics"),
-      fetchJSON("/api/notices"),
-    ]);
-    setDashboard(dashboardData);
-    setBooks(booksData);
-    setLibraryStats(statsData);
-    setMenus(menuData.menus);
-    setTimings(menuData.timings);
-    setEvents(eventsData);
-    setAcademics(academicsData);
-    setNotices(noticesData);
+    const sources = [
+      ["dashboard", "/api/dashboard"],
+      ["library stats", "/api/library/stats"],
+      ["cafeteria", "/api/cafeteria/menu"],
+      ["events", "/api/events"],
+      ["academics", "/api/academics"],
+      ["notices", "/api/notices"],
+    ];
+    const responses = await Promise.allSettled(sources.map(([, path]) => fetchJSON(path)));
+    const failures = [];
+    responses.forEach((result, index) => {
+      const source = sources[index][0];
+      if (result.status === "rejected") {
+        failures.push(`${source}: ${result.reason.message}`);
+        return;
+      }
+      const data = result.value;
+      if (source === "dashboard") setDashboard(data);
+      if (source === "library stats") setLibraryStats(data);
+      if (source === "cafeteria") {
+        setMenus(data.menus || {});
+        setTimings(data.timings || {});
+        setMenuStatus(data);
+      }
+      if (source === "events") setEvents(data);
+      if (source === "academics") setAcademics(data);
+      if (source === "notices") setNotices(data);
+    });
+    setSourceErrors(failures);
+    if (responses[0].status === "rejected") {
+      setError(responses[0].reason.message);
+    }
   }
 
   useEffect(() => {
@@ -147,6 +173,37 @@ export default function App() {
   useEffect(() => {
     if (chatEnd.current) chatEnd.current.scrollIntoView({ behavior: "smooth" });
   }, [messages, typing]);
+
+  useEffect(() => {
+    let active = true;
+    const query = libSearch.trim();
+    if (!query) {
+      setBooks([]);
+      setLibraryError("");
+      setLibraryLoading(false);
+      return () => {
+        active = false;
+      };
+    }
+
+    const timer = window.setTimeout(() => {
+      setLibraryLoading(true);
+      setLibraryError("");
+      fetchJSON(`/api/library/books?query=${encodeURIComponent(query)}`)
+        .then((data) => active && setBooks(data))
+        .catch((err) => {
+          if (active) {
+            setBooks([]);
+            setLibraryError(err.message);
+          }
+        })
+        .finally(() => active && setLibraryLoading(false));
+    }, 350);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [libSearch]);
 
   const profile = dashboard?.profile || academics.profile || {};
   const stats = dashboard?.stats || {};
@@ -176,21 +233,6 @@ export default function App() {
       setMessages((items) => [...items, { role: "ai", text: `I could not reach the backend: ${err.message}` }]);
     } finally {
       setTyping(false);
-    }
-  }
-
-  async function reserveBook(bookId) {
-    setReservingId(bookId);
-    try {
-      const result = await fetchJSON(`/api/library/books/${bookId}/reserve`, { method: "POST" });
-      await loadCampusData();
-      setMessages((items) => [...items, { role: "ai", text: result.message }]);
-      setAiOpen(true);
-    } catch (err) {
-      setMessages((items) => [...items, { role: "ai", text: err.message }]);
-      setAiOpen(true);
-    } finally {
-      setReservingId("");
     }
   }
 
@@ -285,15 +327,26 @@ export default function App() {
 
         {loading && <Panel style={{ padding: 18, color: "#94A3B8" }}>Loading campus data from backend...</Panel>}
         {error && <Panel style={{ padding: 18, borderColor: "#7F1D1D", color: "#FCA5A5" }}>Backend error: {error}. Make sure FastAPI is running on {API_BASE}.</Panel>}
+        {!error && sourceErrors.length > 0 && (
+          <Panel style={{ padding: 14, marginBottom: 16, borderColor: "#713F12", color: "#FCD34D", fontSize: 12 }}>
+            Some sources could not be reached. Other campus information remains available.
+            {sourceErrors.map((message) => <div key={message} style={{ marginTop: 5 }}>{message}</div>)}
+          </Panel>
+        )}
+        {!loading && (
+          <Panel style={{ padding: 10, marginBottom: 14, borderColor: "#713F12", color: "#FCD34D", fontSize: 11 }}>
+            MOCK DATA is explicitly labeled wherever sample data fills an unavailable source. It is simulated, not current IIT Roorkee information.
+          </Panel>
+        )}
 
         {!loading && active === "home" && (
           <div>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 12, marginBottom: 28 }}>
               {[
-                { label: "Books Borrowed", value: stats.books_borrowed ?? libraryStats.borrowed, icon: "ti-books", color: "#3B82F6" },
+                { label: "Books Borrowed", value: stats.books_borrowed ?? "—", icon: "ti-books", color: "#3B82F6" },
                 { label: "Events This Week", value: stats.events_this_week ?? events.length, icon: "ti-calendar-event", color: "#8B5CF6" },
-                { label: "Avg Attendance", value: `${stats.average_attendance ?? academics.average_attendance}%`, icon: "ti-chart-bar", color: "#10B981" },
-                { label: "Pending Notices", value: stats.pending_notices ?? notices.filter((notice) => notice.urgent).length, icon: "ti-bell", color: "#F59E0B" },
+                { label: "Avg Attendance", value: stats.average_attendance ?? "—", icon: "ti-chart-bar", color: "#10B981" },
+                { label: "Pending Notices", value: stats.pending_notices ?? "—", icon: "ti-bell", color: "#F59E0B" },
               ].map((card) => (
                 <Panel key={card.label} style={{ padding: "16px 18px" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
@@ -301,13 +354,14 @@ export default function App() {
                     <i className={`ti ${card.icon}`} style={{ fontSize: 18, color: card.color }} aria-hidden="true" />
                   </div>
                   <div style={{ fontSize: 26, fontWeight: 600, color: "#F1F5F9" }}>{card.value}</div>
+                  {stats.data_source === "mock" && <div style={{ marginTop: 4, fontSize: 9, color: "#FCD34D" }}>MOCK DATA</div>}
                 </Panel>
               ))}
             </div>
 
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20 }}>
               <Panel style={{ padding: "18px 20px" }}>
-                <SectionTitle>Upcoming Events</SectionTitle>
+                <SectionTitle>Published Institute Dates</SectionTitle>
                 {events.slice(0, 3).map((event) => (
                   <div key={event.id} style={{ display: "flex", gap: 12, marginBottom: 14 }}>
                     <div style={{ width: 42, height: 42, borderRadius: 8, background: "#131929", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
@@ -317,10 +371,11 @@ export default function App() {
                     <div>
                       <div style={{ fontSize: 13, color: "#E2E8F0", fontWeight: 500 }}>{event.name}</div>
                       <div style={{ fontSize: 12, color: "#64748B" }}>{event.time} - {event.venue}</div>
+                      {event.data_source === "mock" && <div style={{ fontSize: 9, color: "#FCD34D" }}>MOCK DATA</div>}
                     </div>
                   </div>
                 ))}
-                <button onClick={() => setActive("events")} style={{ fontSize: 12, color: "#3B82F6", background: "none", border: "none", cursor: "pointer", padding: 0 }}>View all events</button>
+                <button onClick={() => setActive("events")} style={{ fontSize: 12, color: "#3B82F6", background: "none", border: "none", cursor: "pointer", padding: 0 }}>View calendar dates</button>
               </Panel>
 
               <Panel style={{ padding: "18px 20px" }}>
@@ -331,6 +386,14 @@ export default function App() {
                     <span style={{ fontSize: 13, color: "#CBD5E1" }}>{item}</span>
                   </div>
                 ))}
+                {!(menus.lunch || []).length && (
+                  <div style={{ fontSize: 12, color: "#64748B" }}>
+                    {menuStatus.message || "No official public menu is available."}
+                  </div>
+                )}
+                {menuStatus.status === "mock" && (
+                  <div style={{ marginTop: 8, fontSize: 10, color: "#FCD34D" }}>MOCK DATA - sample menu only</div>
+                )}
                 <button onClick={() => setActive("cafeteria")} style={{ fontSize: 12, color: "#3B82F6", background: "none", border: "none", cursor: "pointer", padding: "8px 0 0" }}>Full menu</button>
               </Panel>
 
@@ -347,19 +410,28 @@ export default function App() {
                     </div>
                   </div>
                 ))}
+                {!courses.length && (
+                  <div style={{ fontSize: 12, color: "#64748B" }}>
+                    Student attendance requires an authorized student-system integration.
+                  </div>
+                )}
+                {!!courses.length && <div style={{ fontSize: 10, color: "#FCD34D" }}>MOCK DATA - sample attendance only</div>}
               </Panel>
 
               <Panel style={{ padding: "18px 20px" }}>
                 <SectionTitle>Recent Notices</SectionTitle>
                 {notices.slice(0, 4).map((notice) => (
                   <div key={notice.id} style={{ display: "flex", gap: 10, marginBottom: 12, alignItems: "flex-start" }}>
-                    <span style={{ fontSize: 10, background: notice.urgent ? "#3D1A10" : "#131929", color: notice.urgent ? "#FB923C" : "#64748B", padding: "2px 7px", borderRadius: 4, marginTop: 1, flexShrink: 0 }}>{notice.urgent ? "URGENT" : "INFO"}</span>
+                    <span style={{ fontSize: 10, background: notice.data_source === "mock" ? "#713F12" : notice.urgent ? "#3D1A10" : "#131929", color: notice.data_source === "mock" ? "#FCD34D" : notice.urgent ? "#FB923C" : "#64748B", padding: "2px 7px", borderRadius: 4, marginTop: 1, flexShrink: 0 }}>{notice.data_source === "mock" ? "MOCK" : notice.urgent ? "URGENT" : "INFO"}</span>
                     <div>
                       <div style={{ fontSize: 12, color: "#E2E8F0" }}>{notice.title}</div>
                       <div style={{ fontSize: 11, color: "#64748B" }}>{notice.from}</div>
                     </div>
                   </div>
                 ))}
+                {!notices.length && (
+                  <div style={{ fontSize: 12, color: "#64748B" }}>Official notices have not loaded.</div>
+                )}
               </Panel>
             </div>
           </div>
@@ -374,8 +446,10 @@ export default function App() {
                 { label: "Reserved", count: libraryStats.reserved, color: "#60A5FA" },
               ].map((item) => (
                 <Panel key={item.label} style={{ padding: "12px 18px", flex: 1 }}>
-                  <div style={{ fontSize: 22, fontWeight: 700, color: item.color }}>{item.count}</div>
-                  <div style={{ fontSize: 12, color: "#64748B" }}>{item.label}</div>
+                  <div style={{ fontSize: 22, fontWeight: 700, color: item.color }}>{item.count ?? "—"}</div>
+                  <div style={{ fontSize: 12, color: "#64748B" }}>
+                    {item.label}{item.label !== "Available" ? " · account login required" : " · per search"}
+                  </div>
                 </Panel>
               ))}
             </div>
@@ -384,9 +458,16 @@ export default function App() {
               <input value={libSearch} onChange={(event) => setLibSearch(event.target.value)} placeholder="Search by title or author..."
                 style={{ width: "100%", padding: "10px 12px 10px 38px", background: "#0D1424", border: "1px solid #1E293B", borderRadius: 8, color: "#E2E8F0", fontSize: 13, outline: "none" }} />
             </div>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, marginBottom: 16, fontSize: 12 }}>
+              <span style={{ color: libraryError ? "#FCA5A5" : "#64748B" }}>
+                {libraryError || (libraryLoading ? "Searching the live MGCL catalog..." : libraryStats.data_source === "mock" ? "MOCK DATA: sample circulation counts; account statistics are private." : "Availability reflects public OPAC results; account circulation data is private.")}
+              </span>
+              <a href={`${MGCL_OPAC_SEARCH}?q=${encodeURIComponent(libSearch.trim())}`} target="_blank" rel="noreferrer"
+                style={{ color: "#60A5FA", whiteSpace: "nowrap" }}>Open MGCL OPAC</a>
+            </div>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))", gap: 14 }}>
               {filteredBooks.map((book) => {
-                const colors = statusColors[book.status] || statusColors.reserved;
+                const colors = statusColors[book.status] || statusColors.unknown;
                 return (
                   <Panel key={book.id} style={{ padding: "16px 18px" }}>
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
@@ -396,22 +477,38 @@ export default function App() {
                       </div>
                       <span style={{ fontSize: 11, padding: "3px 9px", borderRadius: 6, background: colors.bg, color: colors.color, flexShrink: 0, whiteSpace: "nowrap" }}>{book.status}</span>
                     </div>
+                    {book.data_source === "mock" && <div style={{ marginTop: 8, fontSize: 10, color: "#FCD34D" }}>MOCK DATA</div>}
                     {book.due && <div style={{ fontSize: 11, color: "#F87171", marginTop: 10 }}>Due: {formatDate(book.due, book.due)}</div>}
-                    {book.status === "available" && (
-                      <button onClick={() => reserveBook(book.id)} disabled={reservingId === book.id}
-                        style={{ marginTop: 12, width: "100%", padding: "7px", borderRadius: 7, border: "1px solid #1E3A5F", background: "transparent", color: "#60A5FA", fontSize: 12, cursor: "pointer" }}>
-                        {reservingId === book.id ? "Reserving..." : "Reserve Book"}
-                      </button>
-                    )}
+                      {book.availability && <div style={{ fontSize: 11, color: "#64748B", marginTop: 10 }}>{book.availability}</div>}
+                      {book.url && <a href={book.url} target="_blank" rel="noreferrer" style={{ display: "inline-block", marginTop: 10, color: "#60A5FA", fontSize: 12 }}>View record at MGCL</a>}
                   </Panel>
                 );
               })}
             </div>
+            {!libraryLoading && !libraryError && !filteredBooks.length && (
+                <Panel style={{ padding: 18, marginTop: 14, color: "#94A3B8", fontSize: 13 }}>
+                  {libSearch.trim()
+                    ? "No matching records have been returned from the MGCL OPAC."
+                    : "Search by title or author to query the live MGCL catalog."}
+                </Panel>
+            )}
           </div>
         )}
 
         {!loading && active === "cafeteria" && (
           <div>
+            {menuStatus.status !== "available" && (
+              <Panel style={{ padding: 18, marginBottom: 18, color: "#CBD5E1", fontSize: 13 }}>
+                {menuStatus.message || "No official public mess menu is currently available."}
+                {menuStatus.source_url && (
+                  <div style={{ marginTop: 10 }}>
+                    <a href={menuStatus.source_url} target="_blank" rel="noreferrer" style={{ color: "#60A5FA" }}>
+                      View the example bhawan information page (no menu published)
+                    </a>
+                  </div>
+                )}
+              </Panel>
+            )}
             <div style={{ display: "flex", gap: 8, marginBottom: 24, flexWrap: "wrap" }}>
               {Object.keys(menus).map((tab) => (
                 <button key={tab} onClick={() => setMenuTab(tab)}
@@ -446,8 +543,12 @@ export default function App() {
         )}
 
         {!loading && active === "events" && (
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))", gap: 16 }}>
-            {events.map((event) => {
+          <div>
+            <Panel style={{ padding: 14, marginBottom: 16, color: "#94A3B8", fontSize: 12 }}>
+              Institute dates below are a static snapshot from the official Autumn 2026-27 calendar; a consolidated live events feed was not found.
+            </Panel>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))", gap: 16 }}>
+              {events.map((event) => {
               const tag = TAG_COLORS[event.tag] || TAG_COLORS.Tech;
               return (
                 <Panel key={event.id} style={{ padding: "18px 20px" }}>
@@ -455,7 +556,11 @@ export default function App() {
                     <span style={{ fontSize: 11, padding: "3px 9px", borderRadius: 5, background: tag.bg, color: tag.color }}>{event.tag}</span>
                     <span style={{ fontSize: 12, color: "#64748B" }}>{formatDate(event.date)}</span>
                   </div>
-                  <div style={{ fontSize: 15, fontWeight: 600, color: "#F1F5F9", marginBottom: 6 }}>{event.name}</div>
+                  {event.data_source === "mock" && <div style={{ marginBottom: 8, fontSize: 10, color: "#FCD34D" }}>MOCK DATA - demo event</div>}
+                  {event.data_source === "official_static" && <div style={{ marginBottom: 8, fontSize: 10, color: "#6EE7A0" }}>OFFICIAL CALENDAR SNAPSHOT</div>}
+                  <div style={{ fontSize: 15, fontWeight: 600, color: "#F1F5F9", marginBottom: 6 }}>
+                    {event.url ? <a href={event.url} target="_blank" rel="noreferrer" style={{ color: "inherit" }}>{event.name}</a> : event.name}
+                  </div>
                   <div style={{ fontSize: 12, color: "#64748B", marginBottom: 4 }}>by {event.org}</div>
                   <div style={{ display: "flex", gap: 16, marginTop: 12 }}>
                     <span style={{ fontSize: 12, color: "#94A3B8", display: "flex", alignItems: "center", gap: 4 }}><i className="ti ti-clock" style={{ fontSize: 14 }} aria-hidden="true" />{event.time}</span>
@@ -463,12 +568,18 @@ export default function App() {
                   </div>
                 </Panel>
               );
-            })}
+              })}
+            </div>
           </div>
         )}
 
         {!loading && active === "academics" && (
           <div>
+            {academics.student_data_source === "mock" && (
+              <Panel style={{ padding: 14, marginBottom: 16, borderColor: "#713F12", color: "#FCD34D", fontSize: 12 }}>
+                {academics.student_data_message || "MOCK DATA: student-specific academic values are examples only, not real student records."}
+              </Panel>
+            )}
             <Panel style={{ overflow: "hidden", marginBottom: 20 }}>
               <div style={{ padding: "16px 20px", borderBottom: "1px solid #1E293B" }}>
                 <SectionTitle>Current Semester Courses</SectionTitle>
@@ -500,20 +611,44 @@ export default function App() {
                       </td>
                     </tr>
                   ))}
+                  {!courses.length && (
+                    <tr>
+                      <td colSpan="5" style={{ padding: 18, color: "#64748B", fontSize: 13 }}>
+                        Student-specific courses are not available without an authorized academic-system integration.
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </Panel>
+            {academics.public_calendar && (
+              <Panel style={{ padding: "16px 20px", marginBottom: 20 }}>
+                <SectionTitle>Public Academic Calendar · {academics.public_calendar.semester}</SectionTitle>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 12, fontSize: 12, color: "#CBD5E1" }}>
+                  <div>Classes begin: {formatDate(academics.public_calendar.classes_begin)}</div>
+                  <div>First-year classes begin: {formatDate(academics.public_calendar.first_year_classes_begin)}</div>
+                  <div>Last teaching day: {formatDate(academics.public_calendar.last_teaching_day)}</div>
+                  <div>Foundation Day: {formatDate(academics.public_calendar.foundation_day)}</div>
+                </div>
+                <div style={{ marginTop: 14, fontSize: 12, color: "#94A3B8" }}>
+                  Holidays: {(academics.public_calendar.holidays || []).map((holiday) => `${holiday.name} (${formatDate(holiday.date)})`).join(" · ")}
+                </div>
+                <a href={academics.public_calendar.calendar_url} target="_blank" rel="noreferrer" style={{ display: "inline-block", marginTop: 12, color: "#60A5FA", fontSize: 12 }}>
+                  Official calendar PDF
+                </a>
+              </Panel>
+            )}
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
               <Panel style={{ padding: "16px 20px" }}>
                 <SectionTitle>CGPA Summary</SectionTitle>
-                <div style={{ fontSize: 36, fontWeight: 700, color: "#F1F5F9" }}>{academics.cgpa}</div>
-                <div style={{ fontSize: 12, color: "#64748B" }}>out of 10 - {profile.semester}</div>
+                <div style={{ fontSize: 36, fontWeight: 700, color: "#F1F5F9" }}>{academics.cgpa ?? "Not connected"}</div>
+                <div style={{ fontSize: 12, color: "#64748B" }}>{academics.student_data_source === "mock" ? "MOCK DATA - not a real CGPA" : "out of 10"}</div>
               </Panel>
               <Panel style={{ padding: "16px 20px" }}>
                 <SectionTitle>Exam Schedule</SectionTitle>
                 {exams.map((exam) => (
                   <div key={`${exam.course_code}-${exam.date}`} style={{ fontSize: 12, color: "#CBD5E1", marginBottom: 7 }}>
-                    <span style={{ color: "#60A5FA" }}>{exam.course_code}</span> {exam.course}: {formatDate(exam.date)} at {exam.time}
+                    <span style={{ color: "#60A5FA" }}>{exam.course_code}</span> {exam.course}: {formatExamWindow(exam)}
                   </div>
                 ))}
               </Panel>
@@ -529,7 +664,10 @@ export default function App() {
                   <div>
                     <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
                       {notice.urgent && <span style={{ fontSize: 10, background: "#3D1A10", color: "#FB923C", padding: "2px 8px", borderRadius: 4 }}>URGENT</span>}
-                      <span style={{ fontSize: 14, fontWeight: 500, color: "#F1F5F9" }}>{notice.title}</span>
+                      {notice.data_source === "mock" && <span style={{ fontSize: 10, background: "#713F12", color: "#FCD34D", padding: "2px 8px", borderRadius: 4 }}>MOCK DATA</span>}
+                      {notice.url
+                        ? <a href={notice.url} target="_blank" rel="noreferrer" style={{ fontSize: 14, fontWeight: 500, color: "#F1F5F9" }}>{notice.title}</a>
+                        : <span style={{ fontSize: 14, fontWeight: 500, color: "#F1F5F9" }}>{notice.title}</span>}
                     </div>
                     <div style={{ fontSize: 12, color: "#64748B" }}>Issued by: {notice.from}</div>
                   </div>
@@ -537,6 +675,11 @@ export default function App() {
                 </div>
               </Panel>
             ))}
+            {!notices.length && (
+              <Panel style={{ padding: 18, color: "#94A3B8", fontSize: 13 }}>
+                No official notices are currently available. If this persists, check the source warning above.
+              </Panel>
+            )}
           </div>
         )}
       </main>

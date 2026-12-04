@@ -246,4 +246,11 @@ npm run build
 
 ## Project Status
 
-CampusIQ currently uses demo in-memory campus data. It is structured so each data domain can later be connected to real institute services, databases, or authenticated MCP tools without changing the frontend workflow.
+CampusIQ fetches official IIT Roorkee academic notifications and MGCL OPAC search results at runtime.
+Academic calendar dates are official static snapshots, and no consolidated live institute events feed or public
+mess-menu feed was found. Where live data is unavailable, the backend supplies synthetic examples tagged
+`MOCK DATA`; the UI and assistant label them explicitly. Mock menus, catalog records, sample events, notices,
+and student grades/attendance are for demonstration only and must not be treated as official or real student data.
+The OPAC does not expose account circulation counts or authorized reservation access to this app.
+
+Run the end-to-end integration checks after starting the stack with `python integration_test.py` from `backend/`.

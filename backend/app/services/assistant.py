@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+from datetime import date
 from typing import Any
 
 
@@ -8,14 +10,15 @@ from app.services import llm
 
 
 HELP_ANSWER = (
-    "I can help with campus info: library books and reservations, cafeteria menus, "
-    "events, attendance, CGPA, exam schedules, fee deadlines, hostel notices, and other notices."
+    "I can search the public MGCL catalog, show published institute calendar dates, "
+    "and fetch official academic notices. Where sources are unavailable, I may return "
+    "clearly labeled MOCK DATA. Private student records and online reservations are not connected."
 )
 
 SMALL_TALK_ANSWERS = {
-    "hello": "Hello! Ask me about campus books, menus, events, attendance, exams, fees, or notices.",
-    "hi": "Hi! Ask me about campus books, menus, events, attendance, exams, fees, or notices.",
-    "hey": "Hey! Ask me about campus books, menus, events, attendance, exams, fees, or notices.",
+    "hello": "Hello! Ask me to search the public library catalog, check institute calendar dates, or find official academic notices.",
+    "hi": "Hi! Ask me to search the public library catalog, check institute calendar dates, or find official academic notices.",
+    "hey": "Hey! Ask me to search the public library catalog, check institute calendar dates, or find official academic notices.",
 }
 
 
@@ -44,8 +47,10 @@ def route_tools(message: str) -> list[tuple[str, dict[str, Any]]]:
     routes: list[tuple[str, dict[str, Any]]] = []
 
     if _contains_any(text, ["book", "library", "borrow", "reserve", "available"]):
-        routes.append(("library.search_books", {}))
-        routes.append(("library.stats", {}))
+        query = re.sub(r"\b(?:find|search|look up|books?|library|available|borrow|reserve|please|for|a|the|by|author)\b", " ", text)
+        query = " ".join(query.split())
+        if query:
+            routes.append(("library.search_books", {"query": query}))
 
     if _contains_any(text, ["food", "menu", "eat", "cafeteria", "breakfast", "lunch", "snacks", "dinner"]):
         meal = "lunch"
@@ -60,19 +65,12 @@ def route_tools(message: str) -> list[tuple[str, dict[str, Any]]]:
 
     if _contains_any(text, ["attendance", "cgpa", "grade", "course", "exam", "schedule", "timetable", "end sem"]):
         routes.append(("academics.summary", {}))
-        if "attendance" in text:
-            routes.append(("academics.low_attendance", {"threshold": 75}))
 
     if _contains_any(text, ["notice", "circular", "fee", "payment", "deadline", "scholarship", "hostel"]):
         routes.append(("notices.list_notices", {"limit": 5}))
 
     if not routes:
-        routes = [
-            ("library.stats", {}),
-            ("cafeteria.get_menu", {"meal": "lunch"}),
-            ("events.list_events", {"limit": 3}),
-            ("notices.list_notices", {"urgent": True}),
-        ]
+        return []
 
     return routes
 
@@ -88,41 +86,68 @@ def answer_from_results(message: str, results: dict[str, Any]) -> str:
     parts: list[str] = []
 
     if "library.search_books" in results:
-        stats = results.get("library.stats", {})
-        available = stats.get("available", 0)
         books = results["library.search_books"][:3]
-        names = ", ".join(book["title"] for book in books) or "no matching books"
-        parts.append(f"Library: {available} books are available right now. Top matches: {names}.")
+        if books:
+            matches = "; ".join(
+                f"{book['title']} by {book['author']} ({book['status']})"
+                for book in books
+            )
+            source_label = "MOCK DATA: " if books[0].get("data_source") == "mock" else ""
+            parts.append(f"{source_label}MGCL catalog results: {matches}.")
+        else:
+            parts.append("MGCL's public catalog returned no matching records.")
 
     if "cafeteria.get_menu" in results:
         menu = results["cafeteria.get_menu"]
-        items = ", ".join(menu["items"])
-        parts.append(f"Cafeteria: {menu['meal'].title()} is served from {menu['timing']}. Items: {items}.")
+        if menu["status"] in {"available", "mock"}:
+            items = ", ".join(menu["items"])
+            source_label = "MOCK DATA: " if menu["status"] == "mock" else ""
+            disclaimer = f" {menu['message']}" if menu.get("message") else ""
+            parts.append(
+                f"{source_label}Cafeteria {menu['meal'].title()} example ({menu['timing']}): {items}.{disclaimer}"
+            )
 
     if "events.list_events" in results:
         events = results["events.list_events"]
-        if events:
-            first = events[0]
-            parts.append(f"Events: next up is {first['name']} on {first['date']} at {first['time']} in {first['venue']}.")
+        upcoming = [event for event in events if date.fromisoformat(event["date"]) >= date.today()]
+        if upcoming:
+            first = upcoming[0]
+            source_label = "MOCK DATA: " if first.get("data_source") == "mock" else "Published institute calendar date: "
+            parts.append(f"{source_label}{first['name']} on {first['time']} at {first['venue']}.")
+        elif events:
+            parts.append("The published institute calendar dates in this release have passed.")
         else:
-            parts.append("Events: I could not find upcoming campus events right now.")
-
-    if "academics.low_attendance" in results and results["academics.low_attendance"]:
-        courses = ", ".join(course["name"] for course in results["academics.low_attendance"])
-        parts.append(f"Attendance: your low-attendance course is {courses}. Try to attend the next few classes to get back above 75%.")
+            parts.append("No institute-wide public events calendar is available.")
+        if any(event.get("data_source") == "mock" for event in events):
+            parts.append("MOCK DATA event examples are included and are not official campus events.")
 
     if "academics.summary" in results:
         summary = results["academics.summary"]
         if "exam" in text or "schedule" in text or "timetable" in text:
-            exams = ", ".join(f"{exam['course_code']} on {exam['date']}" for exam in summary["exams"])
-            parts.append(f"Exams: {exams}.")
-        elif "academics.low_attendance" not in results:
-            parts.append(f"Academics: your CGPA is {summary['cgpa']} and average attendance is {summary['average_attendance']}%.")
+            calendar = summary["public_calendar"]
+            parts.append(
+                "Public academic calendar: mid-terms "
+                f"{calendar['mid_term_exams'][0]} to {calendar['mid_term_exams'][1]}, "
+                "end-terms "
+                f"{calendar['end_term_exams'][0]} to {calendar['end_term_exams'][1]}. "
+                f"Source: {calendar['calendar_url']}"
+            )
+        elif "attendance" in text:
+            courses = summary["courses"]
+            detail = ", ".join(f"{course['name']} {course['attendance']}%" for course in courses)
+            parts.append(f"MOCK DATA: sample course attendance only: {detail}. This is not a real student record.")
+        elif "cgpa" in text or "grade" in text:
+            parts.append(
+                f"MOCK DATA: the sample CGPA is {summary['cgpa']} and sample course grades are not real student records."
+            )
+        else:
+            parts.append("Student-specific grades, attendance, and timetables are not connected.")
 
     if "notices.list_notices" in results:
         notices = results["notices.list_notices"]
-        titles = ", ".join(notice["title"] for notice in notices[:3])
-        parts.append(f"Notices: {titles}.")
+        titles = "; ".join(notice["title"] for notice in notices[:3])
+        label = "MOCK DATA: " if notices and notices[0].get("data_source") == "mock" else "Official notices: "
+        parts.append(f"{label}{titles or 'no notices found'}.")
 
     if parts:
         return " ".join(parts)
@@ -145,6 +170,13 @@ def run_assistant(message: str, provider: str | None = None, api_key: str | None
     # Try to get a plan from the LLM first. If LLM is not configured or planning
     # fails, fall back to the existing rule-based router.
     routed = llm.plan_tools(message, provider=provider, api_key=api_key) or route_tools(message)
+    if not routed:
+        return {
+            "answer": "I can help with public library catalog searches, institute calendar dates, and official academic notices. If a source is unavailable, any mock fallback will be labeled MOCK DATA.",
+            "routed_tools": [],
+            "results": {},
+            "llm_status": {"mode": "fallback", "provider": "none", "answer_source": "fallback"},
+        }
     results = {tool_name: call_tool(tool_name, args) for tool_name, args in routed}
 
     # Let the LLM synthesize the final answer from results when available.

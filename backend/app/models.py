@@ -9,14 +9,21 @@ class Book(BaseModel):
     id: str
     title: str
     author: str
-    status: Literal["available", "borrowed", "reserved"]
+    status: Literal["available", "borrowed", "reserved", "unknown"]
     due: str | None = None
+    url: str | None = None
+    availability: str | None = None
+    data_source: Literal["live", "mock"]
 
 
 class MenuResponse(BaseModel):
     meal: str
     items: list[str]
-    timing: str
+    timing: str | None = None
+    status: Literal["available", "mock"]
+    message: str | None = None
+    source_url: str | None = None
+    data_source: Literal["official", "mock"]
 
 
 class Event(BaseModel):
@@ -27,6 +34,8 @@ class Event(BaseModel):
     time: str
     venue: str
     tag: str
+    url: str | None = None
+    data_source: Literal["official_static", "mock"]
 
 
 class Notice(BaseModel):
@@ -35,6 +44,8 @@ class Notice(BaseModel):
     from_: str = Field(alias="from")
     date: str
     urgent: bool
+    url: str | None = None
+    data_source: Literal["live", "mock"]
 
 
 class Course(BaseModel):
@@ -43,6 +54,7 @@ class Course(BaseModel):
     prof: str
     attendance: int
     grade: str
+    data_source: Literal["mock"]
 
 
 class Exam(BaseModel):

@@ -218,7 +218,9 @@ def generate_answer(message: str, results: dict[str, Any], provider: str | None 
     system = (
         "You are a helpful campus assistant that composes a concise answer to the user's"
         " question. Use the provided tool results to produce a short, factual reply. If"
-        " the results are insufficient, say you couldn't find more details. Return plain text."
+        " the results are insufficient, say you couldn't find more details. Always explicitly"
+        " identify any result whose data_source is 'mock' as MOCK DATA and never present it as"
+        " official or real student information. Return plain text."
     )
 
     tools_summary = json.dumps(results, default=str)
