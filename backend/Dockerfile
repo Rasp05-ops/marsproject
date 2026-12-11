@@ -12,6 +12,10 @@ RUN pip install --upgrade pip && pip install -r requirements.txt
 
 COPY . .
 
+# Index the official IITR documents (sources.json) into app/knowledge/corpus.jsonl.
+# If the institute site is unreachable the build continues with the bundled seed notes.
+RUN python -m app.knowledge.ingest || echo "Document ingest skipped; using seed notes only"
+
 # Run as an unprivileged user.
 RUN useradd --create-home --uid 10001 appuser && chown -R appuser /app
 USER appuser
