@@ -1,256 +1,219 @@
 # CampusIQ
 
-CampusIQ is a full-stack campus dashboard and assistant for students. It brings together library availability, cafeteria menus, campus events, academic details, attendance, exams, and notices into one React interface, backed by a FastAPI service and MCP-style campus data tools.
+CampusIQ is a campus assistant and dashboard for IIT Roorkee students. Each campus data source is an independent [FastMCP](https://gofastmcp.com) server: library, cafeteria, events, academics, notices, and a retrieval server over official IIT Roorkee documents. The assistant discovers their tools at runtime and gives them to an LLM through native function calling. Answers about rules and dates cite the official document they come from, every answer built on sample data says MOCK DATA, and every request is traced (latency, tool calls, tokens).
 
-The project is built to work in two modes:
+The project includes three evaluations (tool routing, document retrieval, answer quality with an LLM judge) and an offline test suite.
 
-- A simple in-process backend mode for local development and single-service deployment.
-- A microservice mode where each campus domain runs as an independent MCP-style FastAPI service.
-
-## Features
-
-- Student dashboard with borrowed books, weekly events, attendance, and urgent notices.
-- Library book search, availability stats, and reservation flow.
-- Cafeteria menus for breakfast, lunch, snacks, and dinner.
-- Event listings with tags and upcoming event summaries.
-- Academic profile, CGPA, course attendance, low-attendance checks, and exam schedule data.
-- Campus notice board with urgent notice filtering.
-- Campus AI assistant that can call campus tools and optionally use an LLM to plan and summarize answers.
-- LLM fallback visibility so the UI can show whether responses came from an LLM or deterministic campus data.
-
-## Tech Stack
-
-- Frontend: React 18, Vite, plain CSS.
-- Backend: FastAPI, Pydantic, HTTPX.
-- LLM providers: Google Gemini via `google-genai`, OpenAI via the OpenAI Python SDK.
-- Deployment: Vercel frontend, Render backend.
-- Optional local orchestration: Docker Compose with separate MCP microservices.
-
-## Repository Structure
+## Architecture
 
 ```text
-.
-├── backend/
-│   ├── app/
-│   │   ├── main.py                  # FastAPI orchestrator API
-│   │   ├── data.py                  # Demo campus data
-│   │   ├── models.py                # Pydantic response/request models
-│   │   ├── mcp_servers/             # In-process MCP-style domain servers
-│   │   └── services/
-│   │       ├── assistant.py          # Tool routing and assistant response flow
-│   │       └── llm.py                # Google/OpenAI integration and status
-│   ├── microservices/               # Standalone MCP service apps
-│   ├── Dockerfile
-│   ├── integration_test.py
-│   └── requirements.txt
-├── frontend/
-│   ├── src/
-│   │   ├── App.jsx                  # Dashboard and assistant UI
-│   │   └── styles.css
-│   ├── package.json
-│   └── vite.config.js
-└── docker-compose.yml
+ React (Vercel) ──JSON──▶ FastAPI orchestrator (Render)
+                           │
+                           ├─ REST routes ───────────────▶ domain servers (dashboard tabs)
+                           │
+                           └─ /api/assistant/query
+                                1. canned reply (greetings, "help")
+                                2. LLM + native function calling over tools discovered via MCP list_tools
+                                   (history-aware, ≤3 tool rounds, invented tool names rejected)
+                                3. fallback: whole-word keyword router + template answers
+                                   │
+                    MCP client (in-memory, or streamable HTTP in Docker)
+                                   │
+   ┌──────────┬───────────┬────────┴───┬────────────┬──────────┬────────────────────┐
+ library   cafeteria    events      academics     notices     handbook
+ Koha OPAC  mock menus  official +  official      live IITR   BM25 retrieval over
+ scrape                 demo dates  calendar +    scrape      official PDFs + notes,
+                                    mock record   (15 min     cited by title/page
+                                                  cache)
 ```
 
-## Local Setup
+## MCP servers and tools
 
-### Backend
+| Server | Tools | Data |
+| --- | --- | --- |
+| library | `search_books(query, status?)`, `stats()` | Live search of the MGCL Koha OPAC; labeled mock fallback when unreachable |
+| cafeteria | `get_menu(meal)`, `all_menus()` | MOCK DATA (no official mess menu is published) |
+| events | `list_upcoming_events(limit)`, `list_events(tag?, limit?)` | Official institute dates (calendar snapshot) plus labeled demo events |
+| academics | `calendar()`, `summary()`, `low_attendance(threshold)` | `calendar`: official Autumn 2026-27 dates. `summary`, `low_attendance`: MOCK student record |
+| notices | `list_notices(urgent?, limit)` | Live scrape of IITR General Notifications, 15-minute cache |
+| handbook | `search_documents(query, k)`, `list_documents()` | Retrieval over official PDFs (calendars, Senate notifications) and library notes |
+
+Official calendar dates and the mock student record are separate tools on purpose: when they were one tool, the answer evaluation could not tell a correct official-date answer from an unlabeled mock answer.
+
+## Retrieval over official documents (handbook server)
+
+- **Sources**: `backend/app/knowledge/sources.json` lists 16 official documents: the Autumn and Spring 2026-27 academic calendars, Senate notifications (attendance policy, grading policy, second examinations, medical grounds during MTE, grade moderation, unfair means, CGPA-to-percentage conversion, minor-programme CGPA, AI use disclosure, Academic Bank of Credits, lecture hall booking) and the MGCL FAQ page.
+- **Ingest**: `python -m app.knowledge.ingest` downloads them, extracts text page by page with pypdf (HTML pages are reduced to visible text), skips documents with almost no text (scans without OCR), chunks each page into overlapping ~160-word windows that never cross a page boundary, and writes `corpus.jsonl` plus `corpus_manifest.json`.
+- **Seed notes**: `app/knowledge/seed/*.md` (calendar summary, library services, campus systems) are always indexed, so retrieval works before any ingest.
+- **Ranking**: Okapi BM25 (k1 = 1.5, b = 0.75) over title + passage tokens, with plural folding and query expansion for campus shorthand (mid-sem, re-exam, ETE, ...). At most two passages per document are returned. Each hit has `title`, `page`, `url`, `text`, a query-focused `snippet`, and `data_source` (`official_document` or `project_notes`).
+- **Why BM25 and not embeddings**: a few hundred passages of formal text, many exact terms (dates, item numbers, "unfair means"), no extra service or API cost, and fully testable offline. The retrieval evaluation is the place to show whether adding embeddings would help.
+
+## Assistant
+
+- **Native function calling** with Gemini (`google-genai`, pinned) or OpenAI. Tools and their JSON schemas come from MCP `list_tools`; schemas are reduced to the subset both providers accept.
+- **Validation**: each function call is resolved against the discovered registry. An invented tool name is not executed; the model gets an error listing the real tools, and the name is reported in the trace.
+- **Conversation memory**: the frontend sends the last 8 turns; the LLM receives them, and the keyword fallback retries a message that routes nowhere with the previous user turn prepended ("When is it?" after "Tell me about Thomso").
+- **Fallback**: if no key is configured or the provider call fails, a whole-word keyword router picks tools and templates write the answer (with MOCK DATA labels and document citations).
+- **Honesty rules**: the system prompt and the templates both require MOCK DATA labels for mock results and citations for document answers; the answer evaluation checks both.
+- **Security**: API keys live only in the server environment. The request model forbids unknown fields, so a client cannot send a key.
+
+## Observability
+
+Every assistant response carries a `trace`:
+
+```json
+{"total_ms": 1840.2, "routing": "llm", "answer_source": "llm", "provider": "google",
+ "llm_ms": 1612.5, "llm_rounds": 2, "tokens": {"input": 1890, "output": 74},
+ "tools": [{"name": "handbook.search_documents", "ms": 12.4, "ok": true}],
+ "rejected_tools": [], "llm_error": null}
+```
+
+The UI shows it under each reply ("LLM · 1.8 s · 1 tool call · 1964 tokens"). `GET /api/metrics` summarises the last 500 requests: latency p50/p95/max, LLM latency, average tokens per LLM request, routing mix, LLM and tool error rates, per-tool median latency, and invented tool names. The settings panel in the UI shows these numbers.
+
+## Evaluation
+
+All runners are in `backend/evals/` and write per-question JSON to `evals/results/`.
+
+### Routing: LLM vs keyword router
+
+```bash
+python -m evals.run_routing_eval                 # both question sets, keyword + LLM
+python -m evals.run_routing_eval --no-llm        # keyword only, works offline
+```
+
+- `routing_questions.jsonl` (55 questions) is the development set; the keyword router's word lists were tuned on it.
+- `routing_heldout.jsonl` (30 questions) was written after the router was finished and never used to change it. It is the headline number.
+- Reported: exact tool-set accuracy with a 95% Wilson interval, server-level accuracy, micro precision/recall/F1, per-category accuracy, invented tool names, and an exact McNemar test on the paired LLM vs keyword outcomes.
+
+| Router | Development set (55) | Held-out set (30) |
+| --- | --- | --- |
+| Keyword | 94.5% (95% CI 85–98%) | 56.7% (95% CI 39–73%) |
+| LLM (`gemini-3.1-flash-lite`) | run `python -m evals.run_routing_eval` | run it and record here |
+
+The gap between the two keyword numbers is overfitting to the development set: paraphrases such as "what are they cooking tonight" or "I need something to read on reinforcement learning" contain none of its words. That gap is the case for LLM routing, and the held-out set is how it is measured.
+
+### Retrieval
+
+```bash
+python -m evals.run_retrieval_eval --show-misses
+```
+
+28 questions, each labeled with the documents that answer it. Reports document-level recall@1/3/5 and MRR, for BM25 with and without query expansion. Questions whose documents are not ingested yet are skipped and counted. With only the seed notes (3 documents, 16 answerable questions): recall@1 93.8%, recall@3 100%, MRR 0.969. That is an easy setting; run the ingest first for the meaningful number over all 28 questions.
+
+### Answer quality (end to end, LLM judge)
+
+```bash
+python -m evals.run_answer_eval                          # judge = same provider
+python -m evals.run_answer_eval --judge-provider openai  # judge from another model family (less self-preference)
+python -m evals.run_answer_eval --no-judge               # deterministic checks only
+```
+
+20 questions, including three follow-ups that only make sense with their history and three out-of-scope questions. Each answer goes through the real assistant and is scored on: routed tools, resolved follow-up arguments (e.g. `meal = breakfast`), MOCK DATA labeling, document citation, and **faithfulness**: an LLM judge lists the answer's campus claims and those not supported by the tool results (score = supported / total). It also reports p50/p95 latency, tokens per request and the routing mix.
+
+## Tests
 
 ```bash
 cd backend
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+pip install -r requirements-dev.txt
+pytest
 ```
 
-Useful URLs:
+The suite runs offline (no API keys, no network): keyword router, BM25, chunking and page citation, ingest (HTML and PDF), schema conversion, tracing and metrics, evaluation scoring, answer checks, the Koha parser, request validation, and the assistant orchestration end to end with the real MCP servers and a scripted fake LLM (tool loop, invented-tool rejection, token accounting, history, fallback on provider errors).
+
+`integration_test.py` is a separate smoke test against a running backend (`python integration_test.py`).
+
+## Repository structure
 
 ```text
-http://localhost:8000/health
-http://localhost:8000/docs
+backend/
+├── app/
+│   ├── main.py               FastAPI orchestrator: REST routes, assistant, documents, metrics
+│   ├── models.py             Pydantic request/response models
+│   ├── data.py               Static and mock data
+│   ├── core/                 Pure Python, no framework imports (unit-tested offline)
+│   │   ├── keyword_router.py   fallback router and canned replies
+│   │   ├── answers.py          template answers with MOCK DATA labels and citations
+│   │   ├── tracing.py          per-request trace and rolling metrics
+│   │   ├── schemas.py          MCP JSON schema -> Gemini/OpenAI function schema
+│   │   └── koha_parser.py      MGCL OPAC result parser
+│   ├── knowledge/            Retrieval: text.py, bm25.py, store.py, ingest.py, sources.json, seed/
+│   ├── mcp_servers/          One FastMCP server per domain (+ handbook)
+│   └── services/
+│       ├── assistant.py        orchestration: canned -> LLM tool loop -> keyword fallback
+│       ├── llm.py              Gemini/OpenAI sessions, history, tokens, JSON-mode judge call
+│       └── mcp_registry.py     runtime tool discovery and MCP client calls
+├── microservices/            One FastAPI app per server: REST routes + MCP at /mcp
+├── evals/                    Routing, retrieval and answer-quality evaluations
+├── tests/                    pytest suite
+├── integration_test.py       Smoke test against a running backend
+├── Dockerfile, .dockerignore, requirements.txt, requirements-dev.txt, pytest.ini
+frontend/                     React 18 + Vite dashboard and assistant panel
+docker-compose.yml            Orchestrator, frontend, and six MCP services with healthchecks
 ```
 
-### Frontend
+## Local setup
+
+```bash
+cd backend
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements-dev.txt
+python -m app.knowledge.ingest            # optional: index the official PDFs (needs internet)
+uvicorn app.main:app --reload --port 8000 # http://localhost:8000/docs
+```
 
 ```bash
 cd frontend
 npm install
-npm run dev
+npm run dev                                # http://localhost:5173
 ```
 
-The frontend defaults to `http://localhost:8000` for the backend. You can override it with:
+## Environment variables
 
-```env
-VITE_API_BASE_URL=http://localhost:8000
-```
+Backend (`backend/.env` locally, Render dashboard in production):
 
-## Environment Variables
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `FRONTEND_ORIGIN` | `http://localhost:5173` | Comma-separated CORS origins |
+| `LLM_PROVIDER` | auto (Google first) | `google` or `openai` |
+| `GOOGLE_API_KEY`, `GOOGLE_MODEL` | `gemini-3.1-flash-lite` | Gemini |
+| `OPENAI_API_KEY`, `OPENAI_MODEL` | `gpt-4o-mini` | OpenAI |
+| `USE_MICROSERVICES` | `false` | Call the MCP services over HTTP |
+| `MCP_LIBRARY_URL` ... `MCP_HANDBOOK_URL` | Compose service names | Base URL of each service (MCP endpoint is `<base>/mcp`) |
+| `KNOWLEDGE_CORPUS` | `app/knowledge/corpus.jsonl` | Path of the ingested corpus |
 
-### Backend
+Frontend (Vercel): `VITE_API_BASE_URL`, read at build time.
 
-Set these in `backend/.env` for local development or in Render for production:
+## API
 
-```env
-FRONTEND_ORIGIN=http://localhost:5173
-LLM_PROVIDER=google
-GOOGLE_API_KEY=your_google_api_key
-GOOGLE_MODEL=gemini-3.1-flash-lite
-```
+| Method and path | Purpose |
+| --- | --- |
+| `POST /api/assistant/query` | `{message, provider?, history?: [{role, text}]}` → `{answer, routed_tools, results, llm_status, trace}` |
+| `GET /api/metrics` | Latency percentiles, tokens, routing mix, error rates over recent requests |
+| `GET /api/documents`, `GET /api/documents/search?q=&k=` | Searchable documents and passage search |
+| `GET /api/mcp/tools`, `POST /api/mcp/call` | Tools discovered over MCP (with schemas) and direct tool calls |
+| `GET /api/dashboard`, `/api/library/books`, `/api/library/stats`, `/api/cafeteria/menu[/{meal}]`, `/api/events`, `/api/academics`, `/api/academics/low-attendance`, `/api/notices` | Dashboard data |
+| `POST /api/library/books/{id}/reserve` | Always 501: reservations need a library login |
+| `GET /health` | Health check |
 
-Supported backend variables:
-
-- `FRONTEND_ORIGIN`: Comma-separated allowed frontend origins. Example: `https://your-app.vercel.app,http://localhost:5173`.
-- `LLM_PROVIDER`: Optional provider selection: `google` or `openai`. If omitted, the backend autodetects configured keys and prefers Google.
-- `GOOGLE_API_KEY`: Gemini API key.
-- `GOOGLE_MODEL`: Gemini model name. Default: `gemini-3.1-flash-lite`.
-- `OPENAI_API_KEY`: OpenAI API key.
-- `OPENAI_MODEL`: OpenAI model name. Default: `gpt-4o-mini`.
-- `USE_MICROSERVICES`: Set to `true` to route domain calls through the standalone MCP services.
-- `MCP_LIBRARY_URL`, `MCP_CAFETERIA_URL`, `MCP_EVENTS_URL`, `MCP_ACADEMICS_URL`, `MCP_NOTICES_URL`: Optional MCP service URLs.
-
-### Frontend
-
-Set this in Vercel:
-
-```env
-VITE_API_BASE_URL=https://your-render-backend.onrender.com
-```
-
-## API Overview
-
-Main backend endpoints:
-
-- `GET /health`
-- `GET /api/dashboard`
-- `GET /api/library/books`
-- `GET /api/library/stats`
-- `POST /api/library/books/{book_id}/reserve`
-- `GET /api/cafeteria/menu`
-- `GET /api/cafeteria/menu/{meal}`
-- `GET /api/events`
-- `GET /api/academics`
-- `GET /api/academics/low-attendance`
-- `GET /api/notices`
-- `POST /api/assistant/query`
-- `GET /api/mcp/tools`
-- `POST /api/mcp/call`
-
-The assistant response includes `llm_status`, so the frontend can distinguish between LLM answers, deterministic fallback answers, and canned small-talk/help responses.
-
-## Assistant Flow
-
-1. The user sends a message from the React sidebar.
-2. The backend first handles simple greetings and help prompts directly.
-3. For campus questions, the assistant tries to use the configured LLM to plan MCP tool calls.
-4. If no LLM is configured, or the LLM call fails, it falls back to deterministic keyword routing.
-5. Campus tools return structured data.
-6. The LLM summarizes the results when available; otherwise the backend returns a factual fallback answer.
-
-This keeps the assistant useful even without an LLM API key.
-
-## Microservice Mode
-
-Run the full local stack with independent MCP services:
+## Docker (microservice mode)
 
 ```bash
-docker compose build
-docker compose up
+docker compose up --build
 ```
 
-Default ports:
-
-- Backend orchestrator: `8000`
-- Frontend Vite dev server: `5173`
-- Library MCP: `8001`
-- Cafeteria MCP: `8002`
-- Events MCP: `8003`
-- Academics MCP: `8004`
-- Notices MCP: `8005`
-
-The Docker Compose backend sets `USE_MICROSERVICES=true`, so the orchestrator forwards domain calls to the MCP services.
+Ports: orchestrator 8000, frontend 5173, MCP services 8001 (library) to 8006 (handbook). Each service has a healthcheck, and the orchestrator starts only when all six are healthy. The orchestrator reads keys from `backend/.env` at run time; `.dockerignore` keeps `.env` out of every image. Point any MCP client (for example MCP Inspector) at `http://localhost:8006/mcp` to inspect a server.
 
 ## Deployment
 
-### Render Backend
+**Render (backend)**: root `backend/`. Build command `pip install -r requirements.txt && (python -m app.knowledge.ingest || echo "ingest skipped")`. Start command `uvicorn app.main:app --host 0.0.0.0 --port $PORT`. Set `FRONTEND_ORIGIN`, `LLM_PROVIDER`, `GOOGLE_API_KEY`. Alternatively run the ingest locally and commit `corpus.jsonl`, which also makes the retrieval evaluation reproducible.
 
-Use the `backend/` directory as the service root.
+**Vercel (frontend)**: root `frontend/`, build `npm run build`, output `dist`, env `VITE_API_BASE_URL`.
 
-Typical build command:
+**Before a demo**: Render's free tier sleeps after about 15 minutes; the first request takes 30–60 s. Open `/health` a minute early, then send one assistant question so MCP discovery is cached.
 
-```bash
-pip install -r requirements.txt
-```
+## Data status and limits
 
-Typical start command:
-
-```bash
-uvicorn app.main:app --host 0.0.0.0 --port $PORT
-```
-
-Important Render env vars:
-
-```env
-FRONTEND_ORIGIN=https://your-vercel-app.vercel.app
-LLM_PROVIDER=google
-GOOGLE_API_KEY=your_valid_google_api_key
-GOOGLE_MODEL=gemini-3.1-flash-lite
-```
-
-### Vercel Frontend
-
-Use the `frontend/` directory as the project root.
-
-Build command:
-
-```bash
-npm run build
-```
-
-Output directory:
-
-```text
-dist
-```
-
-Important Vercel env var:
-
-```env
-VITE_API_BASE_URL=https://your-render-backend.onrender.com
-```
-
-## Troubleshooting
-
-- If the UI says the backend is offline, check `VITE_API_BASE_URL` in Vercel and `FRONTEND_ORIGIN` in Render.
-- If the assistant gives static-looking campus summaries, check the `llm_status` field in `/api/assistant/query` or the assistant header in the UI.
-- If `llm_status.mode` is `fallback`, verify that the provider API key is valid and that the configured model exists.
-- If Render redeploys but behavior does not change, confirm the latest commit is pushed to GitHub and Render deployed that commit.
-- If Vercel still shows old UI text, trigger a fresh Vercel deployment and hard refresh the browser.
-
-## Smoke Tests
-
-With the backend running:
-
-```bash
-cd backend
-source .venv/bin/activate
-python integration_test.py
-```
-
-For frontend build validation:
-
-```bash
-cd frontend
-npm run build
-```
-
-## Project Status
-
-CampusIQ fetches official IIT Roorkee academic notifications and MGCL OPAC search results at runtime.
-Academic calendar dates are official static snapshots, and no consolidated live institute events feed or public
-mess-menu feed was found. Where live data is unavailable, the backend supplies synthetic examples tagged
-`MOCK DATA`; the UI and assistant label them explicitly. Mock menus, catalog records, sample events, notices,
-and student grades/attendance are for demonstration only and must not be treated as official or real student data.
-The OPAC does not expose account circulation counts or authorized reservation access to this app.
-
-Run the end-to-end integration checks after starting the stack with `python integration_test.py` from `backend/`.
+- Live at request time: IITR academic notices, MGCL OPAC search (the OPAC is not reachable from Render, so production search falls back to labeled mock records).
+- Official but static: the Autumn 2026-27 calendar dates and institute event dates; the ingested PDFs as of the last ingest.
+- MOCK DATA, always labeled: menus, sample books and library counts, demo events, notices fallback, the student record (CGPA, attendance, grades).
+- Student records, library accounts and reservations need authorized access from IMG and MGCL and are not connected (see `integration-inputs-template.md`).

@@ -1,0 +1,55 @@
+{"id": 1, "category": "library", "q": "Is 'Introduction to Algorithms' by Cormen available in the library?", "expected": [["library.search_books"]]}
+{"id": 2, "category": "library", "q": "Find books on thermodynamics", "expected": [["library.search_books"]]}
+{"id": 3, "category": "library", "q": "Do we have any textbooks about machine learning?", "expected": [["library.search_books"]]}
+{"id": 4, "category": "library", "q": "Help me find a book on fluid mechanics", "expected": [["library.search_books"]]}
+{"id": 5, "category": "library", "q": "Can I borrow Clean Code?", "expected": [["library.search_books"]]}
+{"id": 6, "category": "library", "q": "Search the MGCL catalog for operating systems", "expected": [["library.search_books"]]}
+{"id": 7, "category": "library", "q": "Anything by Paulo Coelho in MGCL?", "expected": [["library.search_books"]]}
+{"id": 8, "category": "cafeteria", "q": "What's for lunch today?", "expected": [["cafeteria.get_menu"]]}
+{"id": 9, "category": "cafeteria", "q": "What's on the dinner menu?", "expected": [["cafeteria.get_menu"]]}
+{"id": 10, "category": "cafeteria", "q": "Show me the full mess menu for the whole day", "expected": [["cafeteria.all_menus"], ["cafeteria.get_menu"]]}
+{"id": 11, "category": "cafeteria", "q": "When is breakfast served?", "expected": [["cafeteria.get_menu"]]}
+{"id": 12, "category": "cafeteria", "q": "I'm starving, what can I eat tonight?", "expected": [["cafeteria.get_menu"]]}
+{"id": 13, "category": "cafeteria", "q": "Is there anything for evening tea?", "expected": [["cafeteria.get_menu"]]}
+{"id": 14, "category": "cafeteria", "q": "Do they serve paneer at the mess today?", "expected": [["cafeteria.all_menus"], ["cafeteria.get_menu"]]}
+{"id": 15, "category": "events", "q": "What events are happening this week?", "expected": [["events.list_upcoming_events"], ["events.list_events"]]}
+{"id": 16, "category": "events", "q": "Any workshops coming up?", "expected": [["events.list_upcoming_events"], ["events.list_events"]]}
+{"id": 17, "category": "events", "q": "When is Thomso?", "expected": [["events.list_events"], ["events.list_upcoming_events"]]}
+{"id": 18, "category": "events", "q": "Is there a robotics meetup soon?", "expected": [["events.list_upcoming_events"], ["events.list_events"]]}
+{"id": 19, "category": "events", "q": "What's happening on campus this weekend?", "expected": [["events.list_upcoming_events"], ["events.list_events"]]}
+{"id": 20, "category": "academics", "q": "What is my CGPA?", "expected": [["academics.summary"]]}
+{"id": 21, "category": "academics", "q": "Show my attendance", "expected": [["academics.summary"]]}
+{"id": 22, "category": "academics", "q": "Which courses am I short on attendance in?", "expected": [["academics.low_attendance"], ["academics.summary"]]}
+{"id": 23, "category": "academics", "q": "Which subjects have attendance below 80%?", "expected": [["academics.low_attendance"]]}
+{"id": 24, "category": "academics", "q": "When do end-term exams start?", "expected": [["academics.calendar"], ["handbook.search_documents"], ["academics.calendar", "handbook.search_documents"]]}
+{"id": 25, "category": "academics", "q": "When are mid-sems?", "expected": [["academics.calendar"], ["handbook.search_documents"], ["academics.calendar", "handbook.search_documents"]]}
+{"id": 26, "category": "academics", "q": "How did I score in Sample Systems?", "expected": [["academics.summary"]]}
+{"id": 27, "category": "academics", "q": "When does the spring semester begin?", "expected": [["academics.calendar"], ["handbook.search_documents"], ["academics.calendar", "handbook.search_documents"]]}
+{"id": 28, "category": "academics", "q": "Is Christmas a day off?", "expected": [["academics.calendar"], ["handbook.search_documents"], ["academics.calendar", "handbook.search_documents"]]}
+{"id": 29, "category": "notices", "q": "Any new notices from the academic section?", "expected": [["notices.list_notices"]]}
+{"id": 30, "category": "notices", "q": "Latest circulars?", "expected": [["notices.list_notices"]]}
+{"id": 31, "category": "notices", "q": "Has the scholarship deadline been announced?", "expected": [["notices.list_notices"]]}
+{"id": 32, "category": "notices", "q": "Anything important from the administration I should know?", "expected": [["notices.list_notices"]]}
+{"id": 33, "category": "notices", "q": "What's the fee payment deadline?", "expected": [["notices.list_notices"]]}
+{"id": 34, "category": "multi", "q": "What's for dinner and are there any events tonight?", "expected": [["cafeteria.get_menu", "events.list_upcoming_events"], ["cafeteria.get_menu", "events.list_events"]]}
+{"id": 35, "category": "multi", "q": "Show my attendance and the latest notices", "expected": [["academics.summary", "notices.list_notices"]]}
+{"id": 36, "category": "multi", "q": "Find a book on compilers and tell me when end-sem exams are", "expected": [["academics.calendar", "library.search_books"]]}
+{"id": 37, "category": "multi", "q": "What's my CGPA, and is anything good for lunch?", "expected": [["academics.summary", "cafeteria.get_menu"]]}
+{"id": 38, "category": "none", "q": "hi", "expected": [[]]}
+{"id": 39, "category": "none", "q": "Thanks, that was great!", "expected": [[]]}
+{"id": 40, "category": "none", "q": "Can you give me feedback on my resume?", "expected": [[]]}
+{"id": 41, "category": "none", "q": "What's the weather in Roorkee?", "expected": [[]]}
+{"id": 42, "category": "none", "q": "Tell me a joke", "expected": [[]]}
+{"id": 43, "category": "none", "q": "I want to bookmark this page", "expected": [[]]}
+{"id": 44, "category": "none", "q": "What is the capital of France?", "expected": [[]]}
+{"id": 45, "category": "none", "q": "Write me a short poem about the rain", "expected": [[]]}
+{"id": 46, "category": "handbook", "q": "What is the attendance policy for students?", "expected": [["handbook.search_documents"]]}
+{"id": 47, "category": "handbook", "q": "Is using ChatGPT for assignments allowed? Do I need to disclose it?", "expected": [["handbook.search_documents"]]}
+{"id": 48, "category": "handbook", "q": "What happens if someone is caught cheating in an exam?", "expected": [["handbook.search_documents"]]}
+{"id": 49, "category": "handbook", "q": "How do I convert my CGPA to a percentage?", "expected": [["handbook.search_documents"]]}
+{"id": 50, "category": "handbook", "q": "Can I take a second examination if I missed the mid-term on medical grounds?", "expected": [["handbook.search_documents"], ["academics.calendar", "handbook.search_documents"]]}
+{"id": 51, "category": "handbook", "q": "What are the library opening hours during exams?", "expected": [["handbook.search_documents"]]}
+{"id": 52, "category": "handbook", "q": "How do I get remote access to the eLibrary?", "expected": [["handbook.search_documents"]]}
+{"id": 53, "category": "handbook", "q": "Is the CGPA of the minor programme counted separately?", "expected": [["handbook.search_documents"], ["academics.summary", "handbook.search_documents"]]}
+{"id": 54, "category": "handbook", "q": "When does winter vacation start?", "expected": [["handbook.search_documents"], ["academics.calendar"], ["academics.calendar", "handbook.search_documents"]]}
+{"id": 55, "category": "handbook", "q": "What is the Academic Bank of Credits?", "expected": [["handbook.search_documents"]]}

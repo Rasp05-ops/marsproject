@@ -1,0 +1,26 @@
+# Changes: applied-AI upgrade (December 2026)
+
+## New capabilities
+- **Retrieval over official documents**: a sixth MCP server, `handbook`, with BM25 search over 16 official IITR documents (calendars and Senate notifications) and bundled seed notes. Answers cite the document title, page and URL. `python -m app.knowledge.ingest` builds the corpus with pypdf.
+- **Conversation memory**: the frontend sends the last 8 turns; the LLM receives them, and the keyword fallback uses the previous user turn for short follow-ups.
+- **Tracing and metrics**: every response carries a trace (latency, LLM rounds, tokens, per-tool timings, invented tool names, LLM error). `GET /api/metrics` gives p50/p95 latency, token use, routing mix and error rates; the UI shows the trace under each reply and the metrics in settings.
+- **Evaluations**: a held-out routing set (30 questions) alongside the development set, with Wilson intervals and a McNemar test; a retrieval eval (recall@k, MRR, query-expansion ablation); an end-to-end answer eval with an LLM judge for faithfulness plus MOCK DATA and citation checks.
+- **Offline tests**: a pytest suite (53 test cases), including the assistant orchestration with a scripted fake LLM.
+
+## Design fixes
+- `academics.summary` returned official calendar dates together with mock student data, so the answer eval could not check MOCK DATA labeling. Split into `academics.calendar` (official) and `academics.summary` (mock record).
+- The cafeteria domain class no longer imports FastAPI; it raises `UnknownMealError`, which the web layer maps to 404.
+- Pure logic (keyword router, answers, tracing, schemas, OPAC parser) moved to `app/core/`, free of framework imports.
+- Network-bound MCP tools (library, notices) are async and run their blocking HTTP calls in a worker thread.
+
+## Fixes
+- The keyword router sends rule and policy questions to the documents, not to the mock student record, and library-service questions (timings, membership) to the documents, not to catalogue search.
+- The microservice retry helper retries only network errors and 5xx responses, and passes 4xx responses through (a 404 used to become a 500).
+- The request model forbids unknown fields, so clients cannot send API keys; the provider must be `google` or `openai`.
+- LLM errors are reported per request; the global `_last_error` is gone.
+- Frontend: the catalogue results are no longer re-filtered on the exact phrase; Enter cannot send while a reply is pending; the greeting follows the time of day; canned replies no longer flip the LLM status badge.
+- Docker: dependencies install before the code is copied (layer caching), the container runs as non-root, `.dockerignore` keeps `.env` out of images, Compose passes `backend/.env` at run time, and every service has a healthcheck.
+
+## Measured (keyword router, offline)
+- Development set: 94.5% exact tool-set accuracy (95% CI 85–98%).
+- Held-out set: 56.7% (95% CI 39–73%). The gap is overfitting to the development set and is the reason for LLM routing. Run `python -m evals.run_routing_eval` with an API key to add the LLM numbers.

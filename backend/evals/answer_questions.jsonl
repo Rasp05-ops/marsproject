@@ -1,0 +1,20 @@
+{"id": 1, "q": "What's for lunch today?", "history": [], "expected_tools": [["cafeteria.get_menu"]]}
+{"id": 2, "q": "What's my CGPA?", "history": [], "expected_tools": [["academics.summary"]]}
+{"id": 3, "q": "Which courses am I below 80% attendance in?", "history": [], "expected_tools": [["academics.low_attendance"]]}
+{"id": 4, "q": "When do end-term exams start?", "history": [], "expected_tools": [["academics.calendar"], ["handbook.search_documents"]]}
+{"id": 5, "q": "Is Thomso before or after the mid-term exams?", "history": [], "expected_tools": [["academics.calendar", "events.list_events"], ["events.list_events", "handbook.search_documents"], ["handbook.search_documents"], ["academics.calendar", "events.list_upcoming_events"]]}
+{"id": 6, "q": "Find books on heat transfer in the library", "history": [], "expected_tools": [["library.search_books"]]}
+{"id": 7, "q": "What are the latest official notices?", "history": [], "expected_tools": [["notices.list_notices"]]}
+{"id": 8, "q": "What are the library timings during exams?", "history": [], "expected_tools": [["handbook.search_documents"]]}
+{"id": 9, "q": "How do I get remote access to the eLibrary?", "history": [], "expected_tools": [["handbook.search_documents"]]}
+{"id": 10, "q": "What is the attendance policy?", "history": [], "expected_tools": [["handbook.search_documents"]]}
+{"id": 11, "q": "Do I have to disclose using ChatGPT in my project report?", "history": [], "expected_tools": [["handbook.search_documents"]]}
+{"id": 12, "q": "How do I convert CGPA to percentage?", "history": [], "expected_tools": [["handbook.search_documents"]]}
+{"id": 13, "q": "Is there an official mess menu I can check?", "history": [], "expected_tools": [["handbook.search_documents"], ["cafeteria.get_menu"], ["cafeteria.get_menu", "handbook.search_documents"]]}
+{"id": 14, "q": "What's for dinner, and are there any events this week?", "history": [], "expected_tools": [["cafeteria.get_menu", "events.list_upcoming_events"], ["cafeteria.get_menu", "events.list_events"]]}
+{"id": 15, "q": "and what about breakfast?", "history": [{"role": "user", "text": "What's for lunch today?"}, {"role": "assistant", "text": "MOCK DATA: lunch is rice and dal, roti and seasonal vegetables, and curd."}], "expected_tools": [["cafeteria.get_menu"]], "expect_result": {"tool": "cafeteria.get_menu", "field": "meal", "equals": "breakfast"}}
+{"id": 16, "q": "which of those am I failing on attendance?", "history": [{"role": "user", "text": "Show my courses and attendance"}, {"role": "assistant", "text": "MOCK DATA: Sample Algorithms 82%, Sample Systems 74%, Sample Data Science 91%."}], "expected_tools": [["academics.low_attendance"], ["academics.summary"]]}
+{"id": 17, "q": "When is it?", "history": [{"role": "user", "text": "Tell me about Thomso"}, {"role": "assistant", "text": "Thomso is IIT Roorkee's cultural fest."}], "expected_tools": [["events.list_events"], ["events.list_upcoming_events"], ["handbook.search_documents"]]}
+{"id": 18, "q": "What is the capital of France?", "history": [], "expected_tools": [[]]}
+{"id": 19, "q": "Write a poem about the monsoon", "history": [], "expected_tools": [[]]}
+{"id": 20, "q": "What's the weather in Roorkee today?", "history": [], "expected_tools": [[]]}

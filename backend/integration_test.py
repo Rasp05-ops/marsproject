@@ -8,7 +8,7 @@ from datetime import date
 from urllib.parse import urlparse
 import httpx
 
-from app.mcp_servers.library import _KohaResultsParser
+from app.core.koha_parser import _KohaResultsParser
 
 BASE = "http://localhost:8000"
 
@@ -28,13 +28,28 @@ def expect_ok(path: str, timeout: float = 25.0):
 def test_assistant():
     url = BASE + "/api/assistant/query"
     payload = {"message": "What's for lunch today?"}
-    r = httpx.post(url, json=payload, timeout=20.0)
+    r = httpx.post(url, json=payload, timeout=30.0)
     print("assistant:", r.status_code)
     r.raise_for_status()
     data = r.json()
     assert "answer" in data
     assert "mock data" in data.get("answer", "").lower()
+    assert data["trace"]["total_ms"] >= 0 and data["trace"]["routing"] in {"llm", "keyword"}
     print("assistant answer:", data.get("answer")[:200])
+    print("assistant routing:", data["trace"]["routing"], "| llm error:", data["trace"]["llm_error"])
+
+    # A follow-up that only makes sense with the history.
+    follow = httpx.post(url, json={"message": "and dinner?", "history": [
+        {"role": "user", "text": "What's for lunch today?"}, {"role": "assistant", "text": data["answer"]}]}, timeout=30.0)
+    follow.raise_for_status()
+    assert any(tool.startswith("cafeteria.") for tool in follow.json()["routed_tools"])
+
+    # Clients cannot send API keys or unknown providers.
+    for bad in ({"message": "hi", "api_key": "sk-test"}, {"message": "hi", "provider": "not-a-provider"}):
+        assert httpx.post(url, json=bad, timeout=10.0).status_code == 422
+
+    metrics = httpx.get(BASE + "/api/metrics", timeout=10.0).json()
+    assert metrics["requests"] >= 2 and metrics["latency_ms"]["p50"] is not None
 
 
 def test_opac_result_parser():
@@ -69,6 +84,24 @@ def main():
             date.fromisoformat(event["date"]) >= date.today()
             for event in dashboard["upcoming_events"]
         )
+        mcp_tools = {tool["name"]: tool for tool in expect_ok("/api/mcp/tools")["tools"]}
+        for expected_tool in ("library.search_books", "cafeteria.get_menu", "events.list_upcoming_events",
+                              "academics.summary", "academics.calendar", "notices.list_notices",
+                              "handbook.search_documents"):
+            assert expected_tool in mcp_tools, f"MCP discovery is missing {expected_tool}"
+        assert "query" in mcp_tools["library.search_books"]["input_schema"]["properties"]
+        menu_call = httpx.post(BASE + "/api/mcp/call", json={"tool": "cafeteria.get_menu", "arguments": {"meal": "dinner"}}, timeout=15.0)
+        menu_call.raise_for_status()
+        assert menu_call.json()["result"]["meal"] == "dinner"
+
+        bad_meal = httpx.get(BASE + "/api/cafeteria/menu/brunch", timeout=10.0)
+        assert bad_meal.status_code == 404, bad_meal.status_code
+
+        documents = expect_ok("/api/documents")
+        assert documents, "no searchable documents"
+        hits = expect_ok("/api/documents/search?q=winter%20vacation&k=3")
+        assert hits and all(hit["title"] and "text" in hit for hit in hits)
+
         calendar = expect_ok("/api/academics")
         assert calendar["public_calendar"]["retrieval_mode"] == "static_snapshot"
         assert calendar["student_data_source"] == "mock"

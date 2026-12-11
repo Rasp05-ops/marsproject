@@ -10,12 +10,14 @@ load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.data import MOCK_COURSES, MENU, PROFILE
 from app.mcp_servers import SERVERS
 from app.mcp_servers.academics import academics_server
-from app.mcp_servers.cafeteria import cafeteria_server
+from app.mcp_servers.cafeteria import UnknownMealError, cafeteria_server
 from app.mcp_servers.events import events_server
+from app.mcp_servers.handbook import handbook_server
 from app.mcp_servers.library import library_server
 from app.mcp_servers.notices import notices_server
 from app.models import (
@@ -29,23 +31,39 @@ from app.models import (
     MenuResponse,
     Notice,
 )
+from app.core.tracing import metrics
+from app.services import mcp_registry
 from app.services.assistant import run_assistant
+from fastmcp.exceptions import ToolError
 import httpx
 import time
 
 def _http_request_with_retries(method: str, url: str, /, retries: int = 3, backoff: float = 0.5, **kwargs):
-    last_exc = None
+    """Call a microservice, retrying only failures that a retry can fix.
+
+    Network errors and 5xx responses are retried with exponential backoff (0.5 s, 1 s).
+    A 4xx answer is the service's real answer (for example 404 for an unknown meal), so
+    it is passed straight through to the client instead of being retried or turned into a 500.
+    """
     for attempt in range(1, retries + 1):
         try:
             resp = httpx.request(method, url, timeout=10.0, **kwargs)
-            resp.raise_for_status()
-            return resp
-        except Exception as exc:
-            last_exc = exc
+        except httpx.TransportError as exc:
             if attempt == retries:
-                raise
-            time.sleep(backoff * (2 ** (attempt - 1)))
-    raise last_exc
+                raise HTTPException(status_code=502, detail=f"Service unreachable: {url}") from exc
+        else:
+            if resp.status_code < 400:
+                return resp
+            if resp.status_code < 500:
+                try:
+                    detail = resp.json().get("detail", resp.text)
+                except ValueError:
+                    detail = resp.text
+                raise HTTPException(status_code=resp.status_code, detail=detail)
+            if attempt == retries:
+                raise HTTPException(status_code=502, detail=f"Service error {resp.status_code}: {url}")
+        time.sleep(backoff * (2 ** (attempt - 1)))
+    raise HTTPException(status_code=502, detail=f"Service unreachable: {url}")
 
 USE_MICROSERVICES = os.getenv("USE_MICROSERVICES", "false").lower() in ("1", "true", "yes")
 MCP_BASES = {
@@ -54,13 +72,19 @@ MCP_BASES = {
     "events": os.getenv("MCP_EVENTS_URL", "http://mcp_events:8003"),
     "academics": os.getenv("MCP_ACADEMICS_URL", "http://mcp_academics:8004"),
     "notices": os.getenv("MCP_NOTICES_URL", "http://mcp_notices:8005"),
+    "handbook": os.getenv("MCP_HANDBOOK_URL", "http://mcp_handbook:8006"),
 }
 
 app = FastAPI(
     title=os.getenv("APP_NAME", "CampusIQ Backend"),
-    description="Unified campus intelligence backend with independent MCP-style data servers.",
+    description="Unified campus intelligence backend with independent FastMCP data servers.",
     version="0.1.0",
 )
+
+@app.exception_handler(UnknownMealError)
+async def unknown_meal_handler(request, exc: UnknownMealError):
+    return JSONResponse(status_code=404, content={"detail": str(exc)})
+
 
 frontend_origins = [
     origin.strip()
@@ -204,9 +228,31 @@ def list_notices(urgent: bool | None = None, limit: int | None = Query(default=N
     return notices_server.list_notices(urgent=urgent, limit=limit)
 
 
+@app.get("/api/documents")
+def list_documents() -> list[dict]:
+    """Documents the handbook server can search (ingested official PDFs plus bundled notes)."""
+    if USE_MICROSERVICES:
+        return _http_request_with_retries("GET", f"{MCP_BASES['handbook']}/documents").json()
+    return handbook_server.list_documents()
+
+
+@app.get("/api/documents/search")
+def search_documents(q: str = Query(min_length=1, max_length=300), k: int = Query(default=4, ge=1, le=8)) -> list[dict]:
+    if USE_MICROSERVICES:
+        return _http_request_with_retries("GET", f"{MCP_BASES['handbook']}/search", params={"q": q, "k": k}).json()
+    return handbook_server.search_documents(q, k)
+
+
 @app.post("/api/assistant/query", response_model=AssistantResponse)
-def assistant_query(payload: AssistantRequest) -> dict[str, Any]:
-    return run_assistant(payload.message, provider=payload.provider, api_key=payload.api_key)
+async def assistant_query(payload: AssistantRequest) -> dict[str, Any]:
+    history = [turn.model_dump() for turn in payload.history]
+    return await run_assistant(payload.message, provider=payload.provider, history=history)
+
+
+@app.get("/api/metrics")
+def assistant_metrics() -> dict[str, Any]:
+    """Latency percentiles, token use, routing mix and error rates over recent assistant requests."""
+    return metrics.summary()
 
 
 @app.get("/api/mcp/library/search")
@@ -235,16 +281,20 @@ def mcp_notices(limit: int | None = Query(default=None, ge=1, le=50)) -> list[di
 
 
 @app.get("/api/mcp/tools")
-def list_mcp_tools() -> dict[str, list[str]]:
-    return {"tools": sorted(SERVERS.keys())}
+async def list_mcp_tools() -> dict[str, list[dict[str, Any]]]:
+    """Tools discovered at runtime from the domain MCP servers (list_tools)."""
+    tools = await mcp_registry.discover_tools()
+    return {"tools": [spec.as_dict() for _, spec in sorted(tools.items())]}
 
 
 @app.post("/api/mcp/call", response_model=McpToolResult)
-def call_mcp_tool(payload: McpToolCall) -> dict[str, Any]:
-    if payload.tool not in SERVERS:
+async def call_mcp_tool(payload: McpToolCall) -> dict[str, Any]:
+    tools = await mcp_registry.discover_tools()
+    spec = mcp_registry.resolve(payload.tool, tools)
+    if spec is None:
         raise HTTPException(status_code=404, detail=f"Unknown MCP tool '{payload.tool}'.")
     try:
-        result = SERVERS[payload.tool](**payload.arguments)
-    except TypeError as exc:
+        result = await mcp_registry.call_tool(spec.name, payload.arguments)
+    except ToolError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {"tool": payload.tool, "result": result}
+    return {"tool": spec.name, "result": result}

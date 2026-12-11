@@ -1,0 +1,28 @@
+{"id": 1, "q": "When do end-sem exams start this semester?", "expected_docs": ["seed:autumn_2026_27_calendar", "doc:Autumn_Calander_2026-27_All_Programme_other_than_MBA.pdf", "doc:Notification_Academic_Calender_Autumn_Sem_26-27.pdf"]}
+{"id": 2, "q": "mid sem dates autumn 2026", "expected_docs": ["seed:autumn_2026_27_calendar", "doc:Autumn_Calander_2026-27_All_Programme_other_than_MBA.pdf", "doc:Notification_Academic_Calender_Autumn_Sem_26-27.pdf"]}
+{"id": 3, "q": "When will grades be communicated to students?", "expected_docs": ["seed:autumn_2026_27_calendar", "doc:Autumn_Calander_2026-27_All_Programme_other_than_MBA.pdf", "doc:Notification_Academic_Calender_Autumn_Sem_26-27.pdf"]}
+{"id": 4, "q": "When does winter vacation begin for UG students?", "expected_docs": ["seed:autumn_2026_27_calendar", "doc:Autumn_Calander_2026-27_All_Programme_other_than_MBA.pdf", "doc:Notification_Academic_Calender_Autumn_Sem_26-27.pdf"]}
+{"id": 5, "q": "When do classes start for first years?", "expected_docs": ["seed:autumn_2026_27_calendar", "doc:Autumn_Calander_2026-27_All_Programme_other_than_MBA.pdf", "doc:Notification_Academic_Calender_Autumn_Sem_26-27.pdf"]}
+{"id": 6, "q": "Thomso 2026 dates", "expected_docs": ["seed:autumn_2026_27_calendar", "doc:Autumn_Calander_2026-27_All_Programme_other_than_MBA.pdf", "doc:Notification_Academic_Calender_Autumn_Sem_26-27.pdf"]}
+{"id": 7, "q": "Is Diwali a holiday?", "expected_docs": ["seed:autumn_2026_27_calendar", "doc:Autumn_Calander_2026-27_All_Programme_other_than_MBA.pdf", "doc:Notification_Academic_Calender_Autumn_Sem_26-27.pdf"]}
+{"id": 8, "q": "When is the re-exam for the autumn semester?", "expected_docs": ["seed:autumn_2026_27_calendar", "doc:Autumn_Calander_2026-27_All_Programme_other_than_MBA.pdf", "doc:Notification_Academic_Calender_Autumn_Sem_26-27.pdf"]}
+{"id": 9, "q": "What are the library timings on weekends?", "expected_docs": ["seed:mgcl_library", "doc:faqs.php"]}
+{"id": 10, "q": "How can I access e-books from outside campus?", "expected_docs": ["seed:mgcl_library", "doc:faqs.php"]}
+{"id": 11, "q": "Who do I email about the central library?", "expected_docs": ["seed:mgcl_library", "doc:faqs.php"]}
+{"id": 12, "q": "How do I become a library member?", "expected_docs": ["seed:mgcl_library", "doc:faqs.php"]}
+{"id": 13, "q": "Is there an official mess menu online?", "expected_docs": ["seed:campus_systems"]}
+{"id": 14, "q": "Where are official academic notifications posted?", "expected_docs": ["seed:campus_systems"]}
+{"id": 15, "q": "What is OASIS at IIT Roorkee?", "expected_docs": ["seed:campus_systems"]}
+{"id": 16, "q": "What is the attendance policy?", "expected_docs": ["doc:101.5_Attendance_Policy.pdf"]}
+{"id": 17, "q": "Can marks be given for attendance?", "expected_docs": ["doc:101.5_Attendance_Policy.pdf"]}
+{"id": 18, "q": "Do I need to fill a form if I used AI in my report?", "expected_docs": ["doc:Senate_110.5.pdf"]}
+{"id": 19, "q": "What is the penalty for unfair means in an exam?", "expected_docs": ["doc:103.15_UFM.pdf", "doc:Senate_108.6.pdf"]}
+{"id": 20, "q": "How do I convert CGPA into percentage?", "expected_docs": ["doc:CGPA_Conversion_Notification.pdf"]}
+{"id": 21, "q": "Is the minor programme CGPA calculated separately?", "expected_docs": ["doc:Senate_108.19.pdf"]}
+{"id": 22, "q": "What is the Academic Bank of Credits?", "expected_docs": ["doc:103.16_ABC_IITR.pdf"]}
+{"id": 23, "q": "How does grade moderation work?", "expected_docs": ["doc:96.10_Grade_Moderation.pdf"]}
+{"id": 24, "q": "Can I get a second exam if I was sick during the mid-term?", "expected_docs": ["doc:103.19_MTE.pdf"]}
+{"id": 25, "q": "What grade point do I get in a second examination?", "expected_docs": ["doc:99.19_Awarding_of_grades.pdf"]}
+{"id": 26, "q": "How do I book a lecture hall in the ILHCC?", "expected_docs": ["doc:Notification_Booking_ILHCC.pdf"]}
+{"id": 27, "q": "When does the spring 2026-27 semester start?", "expected_docs": ["doc:161.2.2_Academic_Calendars_Spring_Semester_2026-27.pdf", "seed:autumn_2026_27_calendar"]}
+{"id": 28, "q": "What is the policy for awarding grades?", "expected_docs": ["doc:104.3_Policy_awarding_grades.pdf"]}
