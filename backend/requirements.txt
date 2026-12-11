@@ -1,8 +1,14 @@
-fastapi==0.115.6
-uvicorn[standard]==0.34.0
-pydantic==2.10.4
-python-dotenv==1.0.1
-httpx==0.28.1
-openai==1.31.0
-google-genai
-google-generativeai
+fastapi>=0.115.12,<1
+uvicorn[standard]>=0.34.0
+pydantic>=2.11.7,<3
+python-dotenv>=1.1.0
+httpx>=0.28.1,<1
+# MCP servers and client
+fastmcp>=2.12,<3
+# LLM providers. google-genai is pinned exactly: its request types changed across
+# releases, and the deprecated google-generativeai package has been removed.
+google-genai==1.33.0
+# openai<1.55.3 breaks with httpx 0.28 (passes the removed `proxies` argument)
+openai>=1.55.3,<2
+# PDF text extraction for the document ingest (app/knowledge/ingest.py)
+pypdf>=5,<7

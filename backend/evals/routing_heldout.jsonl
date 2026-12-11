@@ -1,0 +1,30 @@
+{"id": 1, "category": "library", "q": "Does MGCL stock Griffiths' Introduction to Electrodynamics?", "expected": [["library.search_books"]]}
+{"id": 2, "category": "library", "q": "I need something to read on reinforcement learning", "expected": [["library.search_books"]]}
+{"id": 3, "category": "library", "q": "Where can I find Shigley's machine design text?", "expected": [["library.search_books"]]}
+{"id": 4, "category": "library", "q": "Are there copies of Sapiens I could check out?", "expected": [["library.search_books"]]}
+{"id": 5, "category": "cafeteria", "q": "what are they cooking tonight", "expected": [["cafeteria.get_menu"], ["cafeteria.all_menus"]]}
+{"id": 6, "category": "cafeteria", "q": "morning nashta options?", "expected": [["cafeteria.get_menu"], ["cafeteria.all_menus"]]}
+{"id": 7, "category": "cafeteria", "q": "Is there paneer for lunch?", "expected": [["cafeteria.get_menu"], ["cafeteria.all_menus"]]}
+{"id": 8, "category": "cafeteria", "q": "What time does the canteen stop serving dinner?", "expected": [["cafeteria.get_menu"], ["cafeteria.all_menus"]]}
+{"id": 9, "category": "events", "q": "Any tech talks or hackathons coming up?", "expected": [["events.list_upcoming_events"], ["events.list_events"]]}
+{"id": 10, "category": "events", "q": "When is Sangram happening this year?", "expected": [["events.list_events"], ["events.list_upcoming_events"], ["handbook.search_documents"], ["events.list_events", "handbook.search_documents"]]}
+{"id": 11, "category": "events", "q": "Is anything fun planned for this Friday?", "expected": [["events.list_upcoming_events"], ["events.list_events"]]}
+{"id": 12, "category": "academics", "q": "How am I doing grade-wise this semester?", "expected": [["academics.summary"]]}
+{"id": 13, "category": "academics", "q": "Am I at risk of being debarred for low attendance anywhere?", "expected": [["academics.low_attendance"], ["academics.summary"]]}
+{"id": 14, "category": "academics", "q": "List the subjects where I'm under 85 percent attendance", "expected": [["academics.low_attendance"]]}
+{"id": 15, "category": "academics", "q": "When do classes resume after the break?", "expected": [["academics.calendar"], ["handbook.search_documents"], ["academics.calendar", "handbook.search_documents"]]}
+{"id": 16, "category": "academics", "q": "What's my current GPA?", "expected": [["academics.summary"]]}
+{"id": 17, "category": "notices", "q": "What has the academic office announced recently?", "expected": [["notices.list_notices"]]}
+{"id": 18, "category": "notices", "q": "Any update on the semester registration dates?", "expected": [["notices.list_notices"], ["academics.calendar"], ["handbook.search_documents"], ["academics.calendar", "notices.list_notices"], ["handbook.search_documents", "notices.list_notices"]]}
+{"id": 19, "category": "notices", "q": "Show me the newest official circulars", "expected": [["notices.list_notices"]]}
+{"id": 20, "category": "handbook", "q": "Is there a penalty for using unfair means in quizzes?", "expected": [["handbook.search_documents"]]}
+{"id": 21, "category": "handbook", "q": "Do I have to declare it if I used an AI tool in my thesis?", "expected": [["handbook.search_documents"]]}
+{"id": 22, "category": "handbook", "q": "How is the percentage calculated from CGPA for job applications?", "expected": [["handbook.search_documents"]]}
+{"id": 23, "category": "handbook", "q": "How are grades moderated?", "expected": [["handbook.search_documents"]]}
+{"id": 24, "category": "handbook", "q": "Who should I contact about library membership?", "expected": [["handbook.search_documents"]]}
+{"id": 25, "category": "multi", "q": "What's for breakfast and are there any notices today?", "expected": [["cafeteria.get_menu", "notices.list_notices"], ["cafeteria.all_menus", "notices.list_notices"]]}
+{"id": 26, "category": "multi", "q": "Find a thermodynamics book and tell me my attendance", "expected": [["academics.summary", "library.search_books"], ["academics.low_attendance", "library.search_books"]]}
+{"id": 27, "category": "none", "q": "Can you recommend a good laptop under 60k?", "expected": [[]]}
+{"id": 28, "category": "none", "q": "translate 'good morning' to French", "expected": [[]]}
+{"id": 29, "category": "none", "q": "who won the cricket match yesterday", "expected": [[]]}
+{"id": 30, "category": "none", "q": "ok thanks bye", "expected": [[]]}

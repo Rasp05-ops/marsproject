@@ -1,81 +1,35 @@
-# CampusIQ Backend
+# CampusIQ backend
 
-FastAPI backend for the unified campus dashboard. It exposes REST APIs for each campus data source and a lightweight MCP-style tool interface used by the assistant route.
+FastAPI orchestrator, six FastMCP servers (library, cafeteria, events, academics, notices, handbook), the assistant (native LLM function calling over tools discovered via MCP, with a keyword fallback), document retrieval, evaluations and tests. The full documentation is in the [project README](../README.md).
 
-## Run locally
-
-```bash
-cd backend
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
-```
-
-API docs:
-
-```text
-http://localhost:8000/docs
-```
-
-Health check:
-
-```text
-http://localhost:8000/health
-```
-
-## LLM / Assistant notes
-
-The assistant can optionally use an external LLM (OpenAI) to plan which MCP tools to call and to synthesize
-natural-language answers. If you don't provide an API key the backend will continue to work using a simple
-rule-based router.
-
-Environment variables:
-
-- `OPENAI_API_KEY` — (optional) your OpenAI API key. When set, the backend will attempt to use the OpenAI
-	Python SDK to plan and generate assistant responses.
-- `OPENAI_MODEL` — (optional) model name (defaults to `gpt-4o-mini`).
-- `LLM_PROVIDER` — (optional) choose the LLM provider: `google` or `openai`. If empty the backend will autodetect available providers (prefers Google if available).
-- `GOOGLE_API_KEY` — (optional) your Google API key to use Gemini/Google Generative AI.
-- `GOOGLE_MODEL` — (optional) Google model name (defaults to `gemini-3.1-flash-lite`).
-- `FRONTEND_ORIGIN` — (optional) comma-separated allowed frontend origins, for example
-  `https://your-app.vercel.app,http://localhost:5173`.
-
-When adding an API key, install the updated requirements and restart the backend:
+## Quick start
 
 ```bash
-cd backend
-source .venv/bin/activate
-pip install -r requirements.txt
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements-dev.txt
+cp .env.example .env                       # add GOOGLE_API_KEY or OPENAI_API_KEY (optional)
+python -m app.knowledge.ingest             # optional: index the official IITR PDFs
+uvicorn app.main:app --reload --port 8000  # API docs at http://localhost:8000/docs
 ```
 
-If no LLM is configured the assistant falls back to the existing keyword-based tool router and will still
-return results from the local MCP functions.
+Without an API key the assistant still answers through the keyword router and template answers.
 
-## Microservices (production-style)
+## Common commands
 
-This repository supports running MCP servers as separate microservices using Docker Compose.
-Each MCP service runs a small FastAPI app that exposes the same endpoints as the in-process
-servers. The orchestrator backend can be configured to call those services instead of
-the local Python `SERVERS` map.
+| Command | What it does |
+| --- | --- |
+| `pytest` | Offline test suite (no keys, no network) |
+| `python -m evals.run_routing_eval` | LLM vs keyword routing on the development and held-out sets |
+| `python -m evals.run_retrieval_eval` | Document retrieval recall@k and MRR, BM25 with and without query expansion |
+| `python -m evals.run_answer_eval` | End-to-end answer quality with an LLM judge (faithfulness, MOCK DATA labels, citations) |
+| `python -m app.knowledge.ingest` | Download the official documents in `app/knowledge/sources.json` and rebuild `corpus.jsonl` |
+| `python integration_test.py` | Smoke test against a running backend on port 8000 |
 
-To run everything with docker-compose:
+## Layout
 
-```bash
-docker compose build
-docker compose up
-```
-
-Services and default ports exposed by compose:
-- backend (orchestrator): 8000
-- frontend (Vite dev): 5173
-- mcp_library: 8001
-- mcp_cafeteria: 8002
-- mcp_events: 8003
-- mcp_academics: 8004
-- mcp_notices: 8005
-
-When `USE_MICROSERVICES=true` (set in environment or through compose), the backend
-will forward MCP calls to these microservices. This mode is closer to the project
-requirement for "independent MCP Servers".
+- `app/core/`: pure Python (keyword router, template answers, tracing and metrics, schema conversion, OPAC parser)
+- `app/knowledge/`: tokenizer, BM25, corpus store, ingest, seed notes
+- `app/mcp_servers/`: one FastMCP server per domain
+- `app/services/`: assistant orchestration, LLM sessions, MCP tool registry
+- `microservices/`: one FastAPI app per server, REST routes plus MCP at `/mcp`
+- `evals/`, `tests/`

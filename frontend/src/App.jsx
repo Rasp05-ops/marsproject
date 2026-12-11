@@ -31,11 +31,51 @@ const toolLabels = {
   "library.search_books": "Library",
   "library.stats": "Library stats",
   "cafeteria.get_menu": "Menu",
+  "cafeteria.all_menus": "Menu",
   "events.list_events": "Events",
-  "academics.summary": "Academics",
+  "events.list_upcoming_events": "Events",
+  "academics.summary": "Academic record (mock)",
+  "academics.calendar": "Academic calendar",
   "academics.low_attendance": "Attendance",
   "notices.list_notices": "Notices",
+  "handbook.search_documents": "Official documents",
+  "handbook.list_documents": "Official documents",
 };
+
+const HISTORY_TURNS = 8;
+
+function timeGreeting(date = new Date()) {
+  const hour = date.getHours();
+  if (hour < 12) return "Good morning";
+  if (hour < 17) return "Good afternoon";
+  return "Good evening";
+}
+
+// One line under each assistant reply: how it was answered and what it cost.
+function formatTrace(trace) {
+  if (!trace) return "";
+  const parts = [];
+  const routing = { llm: "LLM", keyword: "keyword fallback", "keyword+history": "keyword fallback (used history)", canned: "canned" }[trace.routing] || trace.routing;
+  if (routing) parts.push(routing);
+  if (typeof trace.total_ms === "number") parts.push(trace.total_ms >= 1000 ? `${(trace.total_ms / 1000).toFixed(1)} s` : `${Math.round(trace.total_ms)} ms`);
+  const tools = trace.tools?.length || 0;
+  if (tools) parts.push(`${tools} tool call${tools === 1 ? "" : "s"}`);
+  const tokens = (trace.tokens?.input || 0) + (trace.tokens?.output || 0);
+  if (tokens) parts.push(`${tokens} tokens`);
+  return parts.join(" · ");
+}
+
+// Unique documents behind a reply, for the citation links.
+function documentCitations(results) {
+  const hits = results?.["handbook.search_documents"];
+  if (!Array.isArray(hits)) return [];
+  const seen = new Map();
+  hits.forEach((hit) => {
+    const key = `${hit.title}|${hit.page ?? ""}`;
+    if (!seen.has(key)) seen.set(key, hit);
+  });
+  return [...seen.values()].slice(0, 3);
+}
 
 function formatSources(tools = []) {
   const labels = [...new Set(tools.map((tool) => toolLabels[tool] || tool))];
@@ -64,6 +104,12 @@ function formatDate(value, fallback = "") {
 function formatExamWindow(exam) {
   const endDate = exam.time?.startsWith("through ") ? formatDate(exam.time.slice("through ".length)) : "";
   return endDate ? `${formatDate(exam.date)}–${endDate}` : `${formatDate(exam.date)} at ${exam.time}`;
+}
+
+function localISODate(date = new Date()) {
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
 }
 
 function formatFullDate(value) {
@@ -101,7 +147,7 @@ export default function App() {
   const [provider, setProvider] = useState(localStorage.getItem("llm_provider") || "");
   const [llmStatus, setLlmStatus] = useState({ mode: "unknown", provider: "none" });
   const [messages, setMessages] = useState([
-    { role: "ai", text: "I can search the public MGCL catalog, check institute calendar dates, and find official academic notices. Any fallback demo results are labeled MOCK DATA." },
+    { role: "ai", text: "I can search the MGCL catalog, answer questions from official IIT Roorkee documents with citations, check institute dates, and find official notices. Any fallback demo results are labeled MOCK DATA." },
   ]);
   const [input, setInput] = useState("");
   const [typing, setTyping] = useState(false);
@@ -121,6 +167,7 @@ export default function App() {
   const [events, setEvents] = useState([]);
   const [academics, setAcademics] = useState({ profile: {}, cgpa: null, average_attendance: null, courses: [], exams: [] });
   const [notices, setNotices] = useState([]);
+  const [assistantMetrics, setAssistantMetrics] = useState(null);
   const chatEnd = useRef(null);
 
   async function loadCampusData() {
@@ -209,35 +256,63 @@ export default function App() {
   const stats = dashboard?.stats || {};
   const courses = academics.courses || [];
   const exams = academics.exams || [];
+  // Home shows only events that have not happened yet. Prefer the backend's
+  // already-filtered list; fall back to filtering the full list by date.
+  const upcomingEvents = useMemo(() => {
+    if (Array.isArray(dashboard?.upcoming_events)) return dashboard.upcoming_events;
+    const today = localISODate();
+    return events.filter((event) => event.date >= today);
+  }, [dashboard, events]);
 
-  const filteredBooks = useMemo(() => {
-    const query = libSearch.trim().toLowerCase();
-    if (!query) return books;
-    return books.filter((book) => book.title.toLowerCase().includes(query) || book.author.toLowerCase().includes(query));
-  }, [books, libSearch]);
+  // The catalogue already ran the search; filtering again on the exact phrase would
+  // hide valid matches such as "Learning machines" for "machine learning".
+  const filteredBooks = books;
+
+  useEffect(() => {
+    if (!showSettings) return undefined;
+    let alive = true;
+    fetchJSON("/api/metrics")
+      .then((data) => alive && setAssistantMetrics(data))
+      .catch(() => alive && setAssistantMetrics(null));
+    return () => {
+      alive = false;
+    };
+  }, [showSettings]);
 
   async function sendMsg(nextText = input) {
-    if (!nextText.trim()) return;
+    if (typing || !nextText.trim()) return;
     const userMsg = nextText.trim();
+    // Recent turns (skipping the opening greeting) so follow-ups like "and dinner?" resolve.
+    const history = messages
+      .slice(1)
+      .filter((msg) => msg.text && !msg.failed)
+      .slice(-HISTORY_TURNS)
+      .map((msg) => ({ role: msg.role === "user" ? "user" : "assistant", text: msg.text.slice(0, 2000) }));
     setMessages((items) => [...items, { role: "user", text: userMsg }]);
     setInput("");
     setTyping(true);
     try {
       const data = await fetchJSON("/api/assistant/query", {
         method: "POST",
-        body: JSON.stringify({ message: userMsg, provider: provider || undefined }),
+        body: JSON.stringify({ message: userMsg, provider: provider || undefined, history }),
       });
-      setLlmStatus(data.llm_status || { mode: "unknown", provider: provider || "auto" });
-      setMessages((items) => [...items, { role: "ai", text: data.answer, sources: data.routed_tools || [] }]);
+      // Canned greetings do not exercise the LLM, so they do not change the status badge.
+      if (data.llm_status?.answer_source !== "canned") {
+        setLlmStatus(data.llm_status || { mode: "unknown", provider: provider || "auto" });
+      }
+      setMessages((items) => [
+        ...items,
+        { role: "ai", text: data.answer, sources: data.routed_tools || [], trace: data.trace, citations: documentCitations(data.results) },
+      ]);
     } catch (err) {
-      setMessages((items) => [...items, { role: "ai", text: `I could not reach the backend: ${err.message}` }]);
+      setMessages((items) => [...items, { role: "ai", text: `I could not reach the backend: ${err.message}`, failed: true }]);
     } finally {
       setTyping(false);
     }
   }
 
   const headerTitle = {
-    home: `Good afternoon, ${profile.name || "Student"}`,
+    home: `${timeGreeting()}`,
     library: "Library",
     cafeteria: "Cafeteria Menu",
     events: "Campus Events",
@@ -322,6 +397,17 @@ export default function App() {
               <button onClick={() => { localStorage.setItem("llm_provider", provider); setShowSettings(false); }}
                 style={{ padding: "8px 10px", borderRadius: 8, border: "none", background: "#3B82F6", color: "#fff" }}>Save</button>
             </div>
+            {assistantMetrics && assistantMetrics.requests > 0 && (
+              <div style={{ marginTop: 12, paddingTop: 10, borderTop: "1px solid #1E293B", fontSize: 11, color: "#94A3B8", lineHeight: 1.6 }}>
+                <div style={{ color: "#CBD5E1", fontWeight: 600, marginBottom: 4 }}>Assistant metrics (last {assistantMetrics.requests} requests)</div>
+                <div>Latency p50 {Math.round(assistantMetrics.latency_ms?.p50 ?? 0)} ms · p95 {Math.round(assistantMetrics.latency_ms?.p95 ?? 0)} ms</div>
+                <div>Routing: {Object.entries(assistantMetrics.routing || {}).map(([key, count]) => `${key} ${count}`).join(" · ")}</div>
+                <div>LLM error rate {Math.round((assistantMetrics.llm_error_rate ?? 0) * 100)}% · tool error rate {Math.round((assistantMetrics.tool_error_rate ?? 0) * 100)}%</div>
+                {assistantMetrics.avg_tokens_per_llm_request?.input != null && (
+                  <div>Avg tokens per LLM request: {assistantMetrics.avg_tokens_per_llm_request.input} in · {assistantMetrics.avg_tokens_per_llm_request.output} out</div>
+                )}
+              </div>
+            )}
           </Panel>
         )}
 
@@ -344,7 +430,7 @@ export default function App() {
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 12, marginBottom: 28 }}>
               {[
                 { label: "Books Borrowed", value: stats.books_borrowed ?? "—", icon: "ti-books", color: "#3B82F6" },
-                { label: "Events This Week", value: stats.events_this_week ?? events.length, icon: "ti-calendar-event", color: "#8B5CF6" },
+                { label: "Events This Week", value: stats.events_this_week ?? upcomingEvents.length, icon: "ti-calendar-event", color: "#8B5CF6" },
                 { label: "Avg Attendance", value: stats.average_attendance ?? "—", icon: "ti-chart-bar", color: "#10B981" },
                 { label: "Pending Notices", value: stats.pending_notices ?? "—", icon: "ti-bell", color: "#F59E0B" },
               ].map((card) => (
@@ -362,7 +448,10 @@ export default function App() {
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20 }}>
               <Panel style={{ padding: "18px 20px" }}>
                 <SectionTitle>Published Institute Dates</SectionTitle>
-                {events.slice(0, 3).map((event) => (
+                {upcomingEvents.length === 0 && (
+                  <div style={{ fontSize: 12, color: "#64748B", marginBottom: 14 }}>No upcoming events.</div>
+                )}
+                {upcomingEvents.slice(0, 3).map((event) => (
                   <div key={event.id} style={{ display: "flex", gap: 12, marginBottom: 14 }}>
                     <div style={{ width: 42, height: 42, borderRadius: 8, background: "#131929", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
                       <span style={{ fontSize: 14, fontWeight: 700, color: "#60A5FA" }}>{formatDate(event.date).split(" ")[1]}</span>
@@ -713,9 +802,19 @@ export default function App() {
               <div key={`${msg.role}-${index}`} style={{ display: "flex", justifyContent: msg.role === "user" ? "flex-end" : "flex-start", marginBottom: 12 }}>
                 <div style={{ maxWidth: "88%", whiteSpace: "pre-wrap", padding: "9px 13px", borderRadius: msg.role === "user" ? "12px 12px 2px 12px" : "12px 12px 12px 2px", background: msg.role === "user" ? "#1E3A5F" : "#131929", color: msg.role === "user" ? "#93C5FD" : "#CBD5E1", fontSize: 13, lineHeight: 1.5 }}>
                   {msg.text}
-                  {msg.role === "ai" && msg.sources?.length > 0 && (
+                  {msg.role === "ai" && msg.citations?.length > 0 && (
+                    <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 3, fontSize: 11, lineHeight: 1.35 }}>
+                      {msg.citations.map((hit) => (
+                        hit.url
+                          ? <a key={`${hit.title}-${hit.page}`} href={hit.url} target="_blank" rel="noreferrer" style={{ color: "#60A5FA" }}>{hit.title}{hit.page ? `, p. ${hit.page}` : ""}</a>
+                          : <span key={`${hit.title}-${hit.page}`} style={{ color: "#94A3B8" }}>{hit.title}</span>
+                      ))}
+                    </div>
+                  )}
+                  {msg.role === "ai" && (msg.sources?.length > 0 || msg.trace) && (
                     <div style={{ marginTop: 8, paddingTop: 7, borderTop: "1px solid #1E293B", color: "#64748B", fontSize: 11, lineHeight: 1.35 }}>
-                      Source: {formatSources(msg.sources)}
+                      {msg.sources?.length > 0 && <div>Source: {formatSources(msg.sources)}</div>}
+                      {msg.trace && <div title={msg.trace.llm_error || ""}>{formatTrace(msg.trace)}</div>}
                     </div>
                   )}
                 </div>
@@ -733,15 +832,15 @@ export default function App() {
 
           <div style={{ padding: "12px 16px 16px", borderTop: "1px solid #1E293B" }}>
             <div style={{ display: "flex", gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
-              {["Today's menu?", "My attendance", "Events this week"].map((question) => (
-                <button key={question} onClick={() => sendMsg(question)}
+              {["Today's menu?", "Attendance policy?", "Events this week", "Library timings?"].map((question) => (
+                <button key={question} onClick={() => sendMsg(question)} disabled={typing}
                   style={{ fontSize: 11, padding: "4px 10px", borderRadius: 6, border: "1px solid #1E293B", background: "transparent", color: "#64748B", cursor: "pointer" }}>
                   {question}
                 </button>
               ))}
             </div>
             <div style={{ display: "flex", gap: 8 }}>
-              <input value={input} onChange={(event) => setInput(event.target.value)} onKeyDown={(event) => event.key === "Enter" && sendMsg()}
+              <input value={input} onChange={(event) => setInput(event.target.value)} onKeyDown={(event) => event.key === "Enter" && !typing && sendMsg()}
                 placeholder="Ask anything about campus..."
                 style={{ flex: 1, padding: "9px 12px", background: "#131929", border: "1px solid #1E293B", borderRadius: 8, color: "#E2E8F0", fontSize: 13, outline: "none" }} />
               <button onClick={() => sendMsg()} disabled={typing}

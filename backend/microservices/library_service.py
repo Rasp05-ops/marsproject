@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from fastapi import FastAPI, HTTPException, Query
 
-from app.mcp_servers.library import library_server
+from app.mcp_servers.library import library_mcp, library_server
+from microservices._mcp_mount import create_service, mount_mcp
 
-app = FastAPI(title="Library MCP Service")
+app = create_service("Library MCP Service", library_mcp)
 
 
 @app.get("/health")
@@ -28,3 +29,7 @@ def reserve(book_id: str):
         status_code=501,
         detail="Online reservations are not supported. Sign in to the MGCL OPAC to manage library requests.",
     )
+
+
+# MCP endpoint: http://<host>:<port>/mcp
+mount_mcp(app)

@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from fastapi import FastAPI, Query
 
-from app.mcp_servers.academics import academics_server
+from app.mcp_servers.academics import academics_mcp, academics_server
+from microservices._mcp_mount import create_service, mount_mcp
 
-app = FastAPI(title="Academics MCP Service")
+app = create_service("Academics MCP Service", academics_mcp)
 
 
 @app.get("/health")
@@ -20,3 +21,7 @@ def summary():
 @app.get("/low-attendance")
 def low_attendance(threshold: int = Query(default=75, ge=0, le=100)):
     return academics_server.low_attendance(threshold=threshold)
+
+
+# MCP endpoint: http://<host>:<port>/mcp
+mount_mcp(app)

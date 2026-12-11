@@ -1,4 +1,6 @@
-
+# Full local stack: the orchestrator, the Vite dev server, and one container per MCP server.
+# Put GOOGLE_API_KEY (or OPENAI_API_KEY) in backend/.env; it is passed to the orchestrator
+# at run time and never copied into an image (see backend/.dockerignore).
 services:
   backend:
     build:
@@ -7,15 +9,31 @@ services:
     container_name: campus_backend
     ports:
       - "8000:8000"
+    env_file:
+      - path: ./backend/.env
+        required: false
     environment:
       - FRONTEND_ORIGIN=http://localhost:5173
       - USE_MICROSERVICES=true
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
     depends_on:
-      - mcp_library
-      - mcp_cafeteria
-      - mcp_events
-      - mcp_academics
-      - mcp_notices
+      mcp_library:
+        condition: service_healthy
+      mcp_cafeteria:
+        condition: service_healthy
+      mcp_events:
+        condition: service_healthy
+      mcp_academics:
+        condition: service_healthy
+      mcp_notices:
+        condition: service_healthy
+      mcp_handbook:
+        condition: service_healthy
 
   frontend:
     image: node:20
@@ -26,6 +44,9 @@ services:
     ports:
       - "5173:5173"
     command: ["sh", "-c", "npm install --silent && npm run dev -- --host 0.0.0.0"]
+    depends_on:
+      backend:
+        condition: service_healthy
 
   mcp_library:
     build:
@@ -36,6 +57,12 @@ services:
     command: ["uvicorn", "microservices.library_service:app", "--host", "0.0.0.0", "--port", "8001"]
     ports:
       - "8001:8001"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
 
   mcp_cafeteria:
     build:
@@ -46,6 +73,12 @@ services:
     command: ["uvicorn", "microservices.cafeteria_service:app", "--host", "0.0.0.0", "--port", "8002"]
     ports:
       - "8002:8002"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/health', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
 
   mcp_events:
     build:
@@ -56,6 +89,12 @@ services:
     command: ["uvicorn", "microservices.events_service:app", "--host", "0.0.0.0", "--port", "8003"]
     ports:
       - "8003:8003"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8003/health', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
 
   mcp_academics:
     build:
@@ -66,6 +105,12 @@ services:
     command: ["uvicorn", "microservices.academics_service:app", "--host", "0.0.0.0", "--port", "8004"]
     ports:
       - "8004:8004"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8004/health', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
 
   mcp_notices:
     build:
@@ -76,3 +121,25 @@ services:
     command: ["uvicorn", "microservices.notices_service:app", "--host", "0.0.0.0", "--port", "8005"]
     ports:
       - "8005:8005"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8005/health', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  mcp_handbook:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: mcp_handbook
+    working_dir: /app
+    command: ["uvicorn", "microservices.handbook_service:app", "--host", "0.0.0.0", "--port", "8006"]
+    ports:
+      - "8006:8006"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8006/health', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s

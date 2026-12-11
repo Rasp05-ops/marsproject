@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class Book(BaseModel):
@@ -64,11 +64,20 @@ class Exam(BaseModel):
     time: str
 
 
+class ChatTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    text: str = Field(max_length=4000)
+
+
 class AssistantRequest(BaseModel):
+    # Unknown fields (such as an "api_key") are rejected with 422 instead of silently ignored.
+    model_config = ConfigDict(extra="forbid")
+
     message: str = Field(min_length=1, max_length=1000)
-    student_id: str | None = None
-    provider: str | None = None
-    api_key: str | None = None
+    provider: Literal["google", "openai"] | None = None
+    # Recent conversation, oldest first, so follow-ups like "and dinner?" resolve.
+    # API keys are never accepted from clients; they stay in the server environment.
+    history: list[ChatTurn] = Field(default_factory=list, max_length=20)
 
 
 class AssistantResponse(BaseModel):
@@ -76,6 +85,7 @@ class AssistantResponse(BaseModel):
     routed_tools: list[str]
     results: dict[str, Any]
     llm_status: dict[str, Any] | None = None
+    trace: dict[str, Any] | None = None
 
 
 class McpToolCall(BaseModel):
