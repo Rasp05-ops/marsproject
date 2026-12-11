@@ -205,7 +205,7 @@ Ports: orchestrator 8000, frontend 5173, MCP services 8001 (library) to 8006 (ha
 
 ## Deployment
 
-**Render (backend)**: root `backend/`. Build command `pip install -r requirements.txt && (python -m app.knowledge.ingest || echo "ingest skipped")`. Start command `uvicorn app.main:app --host 0.0.0.0 --port $PORT`. Set `FRONTEND_ORIGIN`, `LLM_PROVIDER`, `GOOGLE_API_KEY`. Alternatively run the ingest locally and commit `corpus.jsonl`, which also makes the retrieval evaluation reproducible.
+**Render (backend)**: a Docker web service built from `backend/Dockerfile`. The Dockerfile installs the requirements, copies the code, and runs `python -m app.knowledge.ingest` so the official documents are indexed at build time (if the institute site is unreachable, the build continues with the seed notes). The container starts uvicorn on `$PORT`. Set `FRONTEND_ORIGIN`, `LLM_PROVIDER`, `GOOGLE_API_KEY` in the service's Environment. To make the retrieval evaluation reproducible, you can also run the ingest locally and commit `corpus.jsonl`.
 
 **Vercel (frontend)**: root `frontend/`, build `npm run build`, output `dist`, env `VITE_API_BASE_URL`.
 
