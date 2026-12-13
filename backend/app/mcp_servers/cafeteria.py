@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import HTTPException
+from fastmcp import FastMCP
 
 from app.data import CAFETERIA_TIMINGS, MENU, MOCK_CAFETERIA_TIMINGS, MOCK_DATA_NOTICE, MOCK_MENU
 
@@ -43,3 +46,27 @@ class CafeteriaServer:
 
 
 cafeteria_server = CafeteriaServer()
+
+
+# --- MCP server -------------------------------------------------------------
+
+cafeteria_mcp = FastMCP(
+    "cafeteria",
+    instructions="Mess / cafeteria menus and meal timings. Data is labeled MOCK when no official menu is published.",
+)
+
+
+@cafeteria_mcp.tool
+def get_menu(meal: Literal["breakfast", "lunch", "snacks", "dinner"] = "lunch") -> dict:
+    """Get the menu and serving time for one meal.
+
+    Use for questions about food, what to eat, or a specific meal. Pick the meal the
+    user asked about; use "dinner" for tonight/evening food and "snacks" for evening tea.
+    """
+    return cafeteria_server.get_menu(meal)
+
+
+@cafeteria_mcp.tool
+def all_menus() -> dict:
+    """Get the menus and timings for every meal of the day."""
+    return cafeteria_server.all_menus()

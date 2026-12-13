@@ -69,6 +69,15 @@ def main():
             date.fromisoformat(event["date"]) >= date.today()
             for event in dashboard["upcoming_events"]
         )
+        mcp_tools = {tool["name"]: tool for tool in expect_ok("/api/mcp/tools")["tools"]}
+        for expected_tool in ("library.search_books", "cafeteria.get_menu", "events.list_upcoming_events",
+                              "academics.summary", "notices.list_notices"):
+            assert expected_tool in mcp_tools, f"MCP discovery is missing {expected_tool}"
+        assert "query" in mcp_tools["library.search_books"]["input_schema"]["properties"]
+        menu_call = httpx.post(BASE + "/api/mcp/call", json={"tool": "cafeteria.get_menu", "arguments": {"meal": "dinner"}}, timeout=15.0)
+        menu_call.raise_for_status()
+        assert menu_call.json()["result"]["meal"] == "dinner"
+
         calendar = expect_ok("/api/academics")
         assert calendar["public_calendar"]["retrieval_mode"] == "static_snapshot"
         assert calendar["student_data_source"] == "mock"

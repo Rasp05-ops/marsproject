@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
+from fastmcp import FastMCP
+
 from app.data import EVENTS
 
 
@@ -52,3 +54,30 @@ class EventsServer:
 
 
 events_server = EventsServer()
+
+
+# --- MCP server -------------------------------------------------------------
+
+events_mcp = FastMCP(
+    "events",
+    instructions="Campus events: institute calendar dates (Thomso, Sangram, Foundation Day) plus labeled mock club events.",
+)
+
+
+@events_mcp.tool
+def list_upcoming_events(limit: int = 5) -> list[dict]:
+    """List campus events that have not happened yet, soonest first.
+
+    Use for "what's happening", "events this week", workshops, fests, clubs, or meetups.
+    """
+    return events_server.list_upcoming_events(limit=limit)
+
+
+@events_mcp.tool
+def list_events(tag: str | None = None, limit: int | None = None) -> list[dict]:
+    """List all known campus events, past and future, sorted by date.
+
+    Use when the user asks about a specific named event (e.g. "when is Thomso?")
+    or wants past events too. Optionally filter by tag such as "Institute" or "Mock".
+    """
+    return events_server.list_events(tag=tag, limit=limit)

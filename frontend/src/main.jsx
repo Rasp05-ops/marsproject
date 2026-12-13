@@ -17,7 +17,7 @@ class ErrorBoundary extends React.Component {
   render() {
     if (this.state.hasError) {
       return (
-        <div style={{ padding: "40px", color: "#FCA5A5", background: "#7F1D1D", minHeight: "100vh", fontFamily: "monospace" }}>
+        <div style={{ padding: "40px", color: "#a33232", background: "#fbe1e1", minHeight: "100vh", fontFamily: "monospace" }}>
           <h2>React Application Crashed</h2>
           <p>{this.state.error?.toString()}</p>
           <pre style={{ whiteSpace: "pre-wrap", marginTop: "20px" }}>

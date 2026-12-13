@@ -3,9 +3,11 @@ from __future__ import annotations
 import re
 import logging
 from html.parser import HTMLParser
+from typing import Literal
 from urllib.parse import urljoin
 
 import httpx
+from fastmcp import FastMCP
 
 from app.data import MOCK_BOOKS, MOCK_DATA_NOTICE
 
@@ -176,3 +178,31 @@ class LibraryServer:
 
 
 library_server = LibraryServer()
+
+
+# --- MCP server -------------------------------------------------------------
+
+library_mcp = FastMCP(
+    "library",
+    instructions="Search the IIT Roorkee Mahatma Gandhi Central Library (MGCL) public OPAC catalog.",
+)
+
+
+@library_mcp.tool
+def search_books(
+    query: str,
+    status: Literal["available", "borrowed", "reserved", "unknown"] | None = None,
+) -> list[dict]:
+    """Search the MGCL library catalog by book title, author, or topic.
+
+    Use for questions about finding, borrowing, or checking availability of a book.
+    `query` should contain only the title, author, or subject words (for example
+    "introduction to algorithms" or "thermodynamics"). Optionally filter by status.
+    """
+    return library_server.search_books(query=query, status=status)
+
+
+@library_mcp.tool
+def stats() -> dict:
+    """Return counts of available, borrowed, and reserved books (sample data only)."""
+    return library_server.stats()

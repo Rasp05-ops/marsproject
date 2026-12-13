@@ -113,33 +113,14 @@ MOCK_NOTICES = [
     },
 ]
 
-MOCK_COURSES = [
-    {"code": "DEMO-101", "name": "Sample Algorithms", "prof": "Demo Faculty", "attendance": 82, "grade": "A", "data_source": "mock"},
-    {"code": "DEMO-205", "name": "Sample Systems", "prof": "Demo Faculty", "attendance": 74, "grade": "B+", "data_source": "mock"},
-    {"code": "DEMO-310", "name": "Sample Data Science", "prof": "Demo Faculty", "attendance": 91, "grade": "A-", "data_source": "mock"},
-]
-
-MOCK_STUDENT_PROFILE = {
-    "name": "Demo Student",
-    "institute": "IIT Roorkee",
-    "program": "Sample programme",
-    "semester": "Autumn 2026-27",
-    "today": date.today().isoformat(),
-    "cgpa": 8.2,
-    "data_source": "mock",
-}
-
 EXAMS = [
     {"course_code": "MIDTERM", "course": "Mid-term examinations", "date": "2026-09-10", "time": "through 2026-09-15"},
     {"course_code": "ENDTERM", "course": "End-term examinations", "date": "2026-11-13", "time": "through 2026-11-24"},
     {"course_code": "REEXAM", "course": "Re-examination / second examination", "date": "2027-01-11", "time": "through 2027-01-13"},
 ]
 
-PROFILE = {
-    "name": "IIT Roorkee",
+CAMPUS = {
     "institute": "IIT Roorkee",
-    "program": "Public institute calendar",
     "semester": "Autumn 2026-27",
     "today": date.today().isoformat(),
-    "cgpa": None,
 }

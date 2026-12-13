@@ -1,20 +1,15 @@
 from __future__ import annotations
 
-from app.data import EXAMS, MOCK_COURSES, MOCK_DATA_NOTICE, MOCK_STUDENT_PROFILE
+from fastmcp import FastMCP
+
+from app.data import EXAMS
 
 
 class AcademicsServer:
     source = "https://iitr.ac.in/Academics/Academic%20Calendar.html"
 
     def summary(self) -> dict:
-        average_attendance = round(sum(course["attendance"] for course in MOCK_COURSES) / len(MOCK_COURSES))
         return {
-            "profile": MOCK_STUDENT_PROFILE,
-            "cgpa": MOCK_STUDENT_PROFILE["cgpa"],
-            "average_attendance": average_attendance,
-            "courses": MOCK_COURSES,
-            "student_data_source": "mock",
-            "student_data_message": MOCK_DATA_NOTICE,
             "exams": EXAMS,
             "public_calendar": {
                 "semester": "Autumn 2026-27",
@@ -38,8 +33,24 @@ class AcademicsServer:
             "source_status": "public",
         }
 
-    def low_attendance(self, threshold: int = 75) -> list[dict]:
-        return [course for course in MOCK_COURSES if course["attendance"] < threshold]
-
 
 academics_server = AcademicsServer()
+
+
+# --- MCP server -------------------------------------------------------------
+
+academics_mcp = FastMCP(
+    "academics",
+    instructions="Public academic calendar: exam windows, semester dates and holidays. No personal student records.",
+)
+
+
+@academics_mcp.tool
+def summary() -> dict:
+    """Get the published academic calendar: exam schedule, semester start/end,
+    mid-term and end-term exam dates, and holidays.
+
+    Use for exam dates, semester dates or holidays. Personal records such as
+    CGPA, grades or attendance are not available here.
+    """
+    return academics_server.summary()

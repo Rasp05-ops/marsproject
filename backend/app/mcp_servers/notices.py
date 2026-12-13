@@ -7,6 +7,7 @@ import time
 from datetime import datetime
 
 import httpx
+from fastmcp import FastMCP
 
 from app.data import MOCK_DATA_NOTICE, MOCK_NOTICES
 
@@ -94,3 +95,21 @@ class NoticesServer:
 
 
 notices_server = NoticesServer()
+
+
+# --- MCP server -------------------------------------------------------------
+
+notices_mcp = FastMCP(
+    "notices",
+    instructions="Official notifications from the IIT Roorkee Academic Section, fetched live.",
+)
+
+
+@notices_mcp.tool
+def list_notices(urgent: bool | None = None, limit: int = 5) -> list[dict]:
+    """List the latest official academic notices and circulars, newest first.
+
+    Use for notices, circulars, announcements, deadlines, fee payment, scholarships,
+    registration, or hostel announcements.
+    """
+    return notices_server.list_notices(urgent=urgent, limit=limit)
