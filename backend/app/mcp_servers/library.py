@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from typing import Literal
 
 import httpx
@@ -43,18 +44,33 @@ class LibraryServer:
             books = [book for book in books if book["status"] == status]
         return books
 
+    def _fetch_results_page(self, query: str) -> httpx.Response:
+        """The OPAC refuses connections from Render, so in production the page is fetched
+        through a Vercel Function in Mumbai (OPAC_RELAY_URL). Parsing stays here either way."""
+        relay = os.getenv("OPAC_RELAY_URL", "").strip()
+        if relay:
+            from app.auth import relay_token
+
+            return httpx.get(
+                relay,
+                params={"q": query},
+                headers={"Authorization": f"Bearer {relay_token()}", "User-Agent": "CampusIQ/1.0"},
+                timeout=25.0,
+            )
+        return httpx.get(
+            self.search_url,
+            params={"q": query},
+            headers={"User-Agent": "CampusIQ/1.0 (public catalog search)"},
+            timeout=20.0,
+            follow_redirects=True,
+        )
+
     def search_books(self, query: str | None = None, status: str | None = None) -> list[dict]:
         if not query or not query.strip():
             return []
 
         try:
-            response = httpx.get(
-                self.search_url,
-                params={"q": query.strip()},
-                headers={"User-Agent": "CampusIQ/1.0 (public catalog search)"},
-                timeout=20.0,
-                follow_redirects=True,
-            )
+            response = self._fetch_results_page(query.strip())
             response.raise_for_status()
         except httpx.HTTPError as exc:
             logger.warning("MGCL OPAC search failed; returning labeled mock records: %s", exc)

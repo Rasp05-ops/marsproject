@@ -180,6 +180,7 @@ Backend (`backend/.env` locally, Render dashboard in production):
 | `USE_MICROSERVICES` | `false` | Call the MCP services over HTTP |
 | `MCP_LIBRARY_URL` ... `MCP_HANDBOOK_URL` | Compose service names | Base URL of each service (MCP endpoint is `<base>/mcp`) |
 | `KNOWLEDGE_CORPUS` | `app/knowledge/corpus.jsonl` | Path of the ingested corpus |
+| `OPAC_RELAY_URL` | unset (fetch the OPAC directly) | MGCL OPAC search through the Vercel relay, for example `https://marsproject-roan.vercel.app/api/opac/search`. Uses `SESSION_SECRET` to sign its requests |
 | `AUTH_LOGIN_URL` | unset | Where logins start, for example the Vercel function. With it and `SESSION_SECRET` set, every API route needs a signed-in student |
 | `CHANNELI_CLIENT_ID`, `CHANNELI_CLIENT_SECRET` | unset | Only if this server runs the Channel i exchange itself (it must be able to reach channeli.in) |
 | `CHANNELI_REDIRECT_URI` | `http://localhost:8000/api/auth/channeli/callback` | Must match a redirect URI registered on Channel i |
@@ -238,13 +239,13 @@ CampusIQ uses Channel i (Omniport OAuth2) so only IIT Roorkee students can use i
 
 1. On Channel i (Developer → CampusIQ), add the redirect URI `https://marsproject-roan.vercel.app/api/auth/channeli/callback`.
 2. On Vercel (Settings → Environment Variables, Production): `CHANNELI_CLIENT_ID`, `CHANNELI_CLIENT_SECRET`, `CHANNELI_REDIRECT_URI=https://marsproject-roan.vercel.app/api/auth/channeli/callback`, and `SESSION_SECRET` (a long random string: `python -c "import secrets; print(secrets.token_urlsafe(48))"`). Optional: `AUTH_ALLOWED_ROLES` (default `Student`, `*` for anyone), `SESSION_TTL_HOURS` (default 12). Redeploy.
-3. On Render: the same `SESSION_SECRET`, and `AUTH_LOGIN_URL=https://marsproject-roan.vercel.app/api/auth/channeli/login`. Render no longer needs the Channel i client ID or secret.
+3. On Render: the same `SESSION_SECRET`, `AUTH_LOGIN_URL=https://marsproject-roan.vercel.app/api/auth/channeli/login`, and `OPAC_RELAY_URL=https://marsproject-roan.vercel.app/api/opac/search` (live library search goes through Mumbai too). Render no longer needs the Channel i client ID or secret.
 
 Until those are set, sign-in stays off and the app works as before. Tests: `cd frontend && npm run test:api` (functions) and `pytest` (backend).
 
 ## Data status and limits
 
-- Live at request time: IITR academic notices, MGCL OPAC search (the OPAC is not reachable from Render, so production search falls back to labeled mock records).
+- Live at request time: IITR academic notices, MGCL OPAC search (the OPAC refuses connections from Render, so production fetches the results page through the Vercel Function `frontend/api/opac/search.js` in Mumbai when `OPAC_RELAY_URL` is set; if that fails too, search falls back to labeled mock records).
 - Official but static: the Autumn 2026-27 calendar dates and institute event dates; the ingested PDFs as of the last ingest.
 - MOCK DATA, always labeled: menus, sample books and library counts, demo events, notices fallback.
 - Not stored or shown: any individual student's record (CGPA, attendance, grades, courses).

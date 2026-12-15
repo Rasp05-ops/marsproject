@@ -144,3 +144,45 @@ test("relative display pictures become absolute", () => {
   const profile = profileFromChanneli({ userId: 1, person: { displayPicture: "/media/a.jpg" } }, "https://channeli.in");
   assert.equal(profile.picture, "https://channeli.in/media/a.jpg");
 });
+
+// ---------- MGCL OPAC relay ----------
+
+import { signToken } from "../api/_channeli.js";
+import opacSearch from "../api/opac/search.js";
+
+function relayToken(secret = "test-secret", purpose = "opac-relay") {
+  const now = Math.floor(Date.now() / 1000);
+  return signToken({ purpose, iat: now, exp: now + 60 }, secret);
+}
+
+async function runOpac(query, authorization) {
+  const res = fakeRes();
+  res.body = "";
+  res.end = function end(chunk) { this.body = chunk || ""; this.ended = true; };
+  await opacSearch({ url: `/api/opac/search?${new URLSearchParams({ q: query })}`, headers: authorization ? { authorization } : {} }, res);
+  return res;
+}
+
+test("OPAC relay fetches the search page for the backend", async () => {
+  globalThis.fetch = async (url) => {
+    calls.push({ url });
+    return new Response("<html>results</html>", { status: 200 });
+  };
+  const res = await runOpac("thermodynamics", `Bearer ${relayToken()}`);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body, "<html>results</html>");
+  assert.equal(calls[0].url, "http://opac.mgcl.iitr.ac.in/cgi-bin/koha/opac-search.pl?q=thermodynamics");
+});
+
+test("OPAC relay refuses callers without the backend's token", async () => {
+  assert.equal((await runOpac("x")).statusCode, 401);
+  assert.equal((await runOpac("x", `Bearer ${relayToken("wrong")}`)).statusCode, 401);
+  // A student's session token is not a relay token.
+  assert.equal((await runOpac("x", `Bearer ${relayToken("test-secret", "session")}`)).statusCode, 401);
+  assert.equal(calls.length, 0);
+});
+
+test("OPAC relay reports an unreachable catalogue", async () => {
+  globalThis.fetch = async () => { throw new TypeError("fetch failed"); };
+  assert.equal((await runOpac("x", `Bearer ${relayToken()}`)).statusCode, 502);
+});

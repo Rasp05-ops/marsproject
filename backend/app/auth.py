@@ -229,6 +229,13 @@ def issue_session(profile: dict[str, Any]) -> tuple[str, int]:
     return jwt.encode(payload, settings.session_secret, algorithm=SESSION_ALGORITHM), expires
 
 
+def relay_token(ttl_seconds: int = 60) -> str:
+    """Short-lived token the backend sends to the Vercel OPAC relay (frontend/api/opac/search.js)."""
+    now = int(time.time())
+    payload = {"purpose": "opac-relay", "iat": now, "exp": now + ttl_seconds}
+    return jwt.encode(payload, settings.session_secret, algorithm=SESSION_ALGORITHM)
+
+
 def read_session(token: str) -> dict[str, Any]:
     try:
         payload = jwt.decode(
