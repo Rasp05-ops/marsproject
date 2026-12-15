@@ -208,7 +208,7 @@ const PROFILE_FIELDS = [
   ["webmail", "Institute webmail"],
 ];
 
-function ProfileCard({ user }) {
+function ProfileCard({ user, onSignOut }) {
   const fields = PROFILE_FIELDS.filter(([key]) => user[key] !== undefined && user[key] !== "");
   return (
     <Card className="profile-card">
@@ -228,6 +228,13 @@ function ProfileCard({ user }) {
         </div>
       ) : (
         <Empty>Channel i did not share any academic details for your account.</Empty>
+      )}
+      {onSignOut && (
+        <div>
+          <button className="btn btn-outline btn-sm" onClick={onSignOut}>
+            <Icon name="ti-logout" /> Sign out
+          </button>
+        </div>
       )}
     </Card>
   );
@@ -672,7 +679,13 @@ function Dashboard({ user, onSignOut }) {
                 <span className="user-name">{firstName(user)}</span>
               </div>
             )}
-            <button className="icon-btn" title="Refresh campus data" aria-label="Refresh campus data"
+            {onSignOut && (
+              <button className="signout-btn" title="Sign out of CampusIQ" aria-label="Sign out" onClick={onSignOut}>
+                <Icon name="ti-logout" />
+                <span className="signout-label">Sign out</span>
+              </button>
+            )}
+            <button className="icon-btn refresh-btn" title="Refresh campus data" aria-label="Refresh campus data"
               onClick={() => loadCampusData().catch((err) => setError(err.message))}>
               <Icon name="ti-refresh" />
             </button>
@@ -684,11 +697,6 @@ function Dashboard({ user, onSignOut }) {
               onClick={() => setAiOpen((open) => !open)}>
               <Icon name="ti-sparkles" />
             </button>
-            {onSignOut && (
-              <button className="icon-btn" title="Sign out" aria-label="Sign out" onClick={onSignOut}>
-                <Icon name="ti-logout" />
-              </button>
-            )}
           </div>
         </header>
 
@@ -979,7 +987,7 @@ function Dashboard({ user, onSignOut }) {
 
                 {!loading && active === "academics" && (
                   <>
-                    {user && <ProfileCard user={user} />}
+                    {user && <ProfileCard user={user} onSignOut={onSignOut} />}
                     <div className={`grid grid-2 ${user ? "spaced-top" : ""}`}>
                       <Card>
                         <CardTitle>Exam schedule</CardTitle>
