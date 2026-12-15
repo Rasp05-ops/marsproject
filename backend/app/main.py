@@ -12,7 +12,7 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.data import MOCK_COURSES, MENU, PROFILE
+from app.data import MENU, PROFILE
 from app.mcp_servers import SERVERS
 from app.mcp_servers.academics import academics_server
 from app.mcp_servers.cafeteria import UnknownMealError, cafeteria_server
@@ -24,7 +24,6 @@ from app.models import (
     AssistantRequest,
     AssistantResponse,
     Book,
-    Course,
     Event,
     McpToolCall,
     McpToolResult,
@@ -107,18 +106,15 @@ def health() -> dict[str, str]:
 
 @app.get("/api/dashboard")
 def dashboard() -> dict[str, Any]:
+    # Shared by every student: institute-level information only, no personal record.
     academics = academics_server.summary()
-    library = library_server.stats()
     return {
         "profile": PROFILE,
         "stats": {
-            "books_borrowed": library["borrowed"],
             "events_this_week": events_server.count_this_week(),
-            "average_attendance": academics["average_attendance"],
-            "pending_notices": 0,
-            "data_source": "mock",
+            "upcoming_exam_windows": len(academics["exams"]),
+            "holidays_this_semester": len(academics["public_calendar"].get("holidays", [])),
         },
-        "library": library,
         "lunch": cafeteria_server.get_menu("lunch") if MENU.get("lunch") else None,
         "upcoming_events": events_server.list_upcoming_events(limit=3),
         "academics": academics,
@@ -198,20 +194,6 @@ def academics_summary() -> dict:
         resp = _http_request_with_retries("GET", url)
         return resp.json()
     return academics_server.summary()
-
-
-@app.get("/api/academics/courses", response_model=list[Course])
-def list_courses() -> list[dict]:
-    return MOCK_COURSES
-
-
-@app.get("/api/academics/low-attendance", response_model=list[Course])
-def low_attendance(threshold: int = Query(default=75, ge=0, le=100)) -> list[dict]:
-    if USE_MICROSERVICES:
-        url = f"{MCP_BASES['academics']}/low-attendance"
-        resp = _http_request_with_retries("GET", url, params={"threshold": threshold})
-        return resp.json()
-    return academics_server.low_attendance(threshold=threshold)
 
 
 @app.get("/api/notices", response_model=list[Notice])

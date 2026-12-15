@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from fastmcp import FastMCP
 
-from app.data import EXAMS, MOCK_COURSES, MOCK_DATA_NOTICE, MOCK_STUDENT_PROFILE
+from app.data import EXAMS, PERSONAL_RECORD_STATUS
 
 
 class AcademicsServer:
@@ -35,35 +35,25 @@ class AcademicsServer:
         }
 
     def student_record(self) -> dict:
-        """Sample student record: CGPA, per-course attendance and grades. All MOCK DATA."""
-        average_attendance = round(sum(course["attendance"] for course in MOCK_COURSES) / len(MOCK_COURSES))
-        return {
-            "data_source": "mock",
-            "profile": MOCK_STUDENT_PROFILE,
-            "cgpa": MOCK_STUDENT_PROFILE["cgpa"],
-            "average_attendance": average_attendance,
-            "courses": MOCK_COURSES,
-            "student_data_source": "mock",
-            "student_data_message": MOCK_DATA_NOTICE,
-        }
+        """Personal records are per student and are not part of CampusIQ: returns a status, never data."""
+        return dict(PERSONAL_RECORD_STATUS)
 
     def summary(self) -> dict:
-        """Everything the Academics page shows (REST only): the mock record plus the official calendar.
+        """Everything the Academics page shows (REST only): official calendar dates and exam windows.
 
-        The assistant gets the two halves as separate MCP tools, so official dates are never
-        returned in the same result as mock data (the answer evaluation's mock-label check
-        caught that mix)."""
+        No student-specific values are included: the dashboard is shared by every student."""
         calendar = self.calendar()
         return {
-            **self.student_record(),
-            "data_source": "mixed",
+            "data_source": "official_static",
             "exams": calendar["exams"],
             "public_calendar": {key: value for key, value in calendar.items() if key not in {"exams", "data_source"}},
+            "personal_record": self.student_record(),
             "source_status": "public",
         }
 
-    def low_attendance(self, threshold: int = 75) -> list[dict]:
-        return [course for course in MOCK_COURSES if course["attendance"] < threshold]
+    def low_attendance(self, threshold: int = 75) -> dict:
+        """Attendance is personal; like the record itself it is not available here."""
+        return {**self.student_record(), "threshold": threshold}
 
 
 academics_server = AcademicsServer()
@@ -73,16 +63,17 @@ academics_server = AcademicsServer()
 
 academics_mcp = FastMCP(
     "academics",
-    instructions="Official academic calendar dates (exams, semester dates, holidays) and a sample student record (CGPA, attendance, grades) that is MOCK DATA.",
+    instructions="Official academic calendar dates (exams, semester dates, holidays). Personal records (CGPA, attendance, grades) are not connected and are never returned.",
 )
 
 
 @academics_mcp.tool
 def summary() -> dict:
-    """Get the student's academic record: CGPA, per-course attendance percentages and grades.
+    """Check whether the asking student's personal academic record is available.
 
-    Use for CGPA, GPA, grades, marks, or an attendance overview. All values are MOCK DATA
-    (sample records, not a real student) and must be labeled as such.
+    Use for CGPA, GPA, grades, marks, or an attendance overview. CampusIQ is shared by many
+    students and holds no individual records, so this returns status 'not_connected' and a
+    message telling the student where to find their own record. Never invent values.
     """
     return academics_server.student_record()
 
@@ -99,10 +90,11 @@ def calendar() -> dict:
 
 
 @academics_mcp.tool
-def low_attendance(threshold: int = 75) -> list[dict]:
-    """List courses whose attendance percentage is below `threshold` (default 75).
+def low_attendance(threshold: int = 75) -> dict:
+    """Answer which of the student's courses are below `threshold` percent attendance (default 75).
 
-    Use when the user asks which courses they are short on attendance in, or which
-    are below a given percentage.
+    Use when the user asks which courses they are short on attendance in. Attendance is
+    personal and not connected, so this returns status 'not_connected' with a message;
+    for the attendance rules themselves, search the official documents instead.
     """
     return academics_server.low_attendance(threshold=threshold)
