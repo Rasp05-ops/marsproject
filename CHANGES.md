@@ -1,5 +1,8 @@
 # Changes: applied-AI upgrade (December 2026)
 
+## Sign in with Google (IITR emails)
+- Channel i turned out to be reachable only from IITR's network (campus Wi-Fi or VPN), so production sign-in uses Google instead: Google's button on the sign-in screen, and `POST /api/auth/google`, which verifies the ID token and admits only verified `iitr.ac.in` addresses (subdomains included). Set `GOOGLE_OAUTH_CLIENT_ID` and `SESSION_SECRET` on Render. The Channel i code stays for when IMG offers a way in.
+
 ## Sign in with Channel i
 - Students sign in with Channel i (Omniport OAuth2). When `CHANNELI_CLIENT_ID` and `CHANNELI_CLIENT_SECRET` are set, every API route except health and the sign-in flow needs a session; only active `Student` roles get in (`AUTH_ALLOWED_ROLES`).
 - Each student sees their own Channel i details on the Academics page and their name in the top bar. Nothing is stored server-side: the profile lives in a signed, expiring session token, and the Channel i access token is revoked right after the profile is read.

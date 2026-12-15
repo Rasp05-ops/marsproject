@@ -14,3 +14,6 @@ openai>=1.55.3,<2
 pypdf>=5,<7
 # Signed session tokens for Channel i sign-in (app/auth.py)
 PyJWT>=2.8,<3
+# Verifies Google ID tokens for Sign in with Google (app/auth.py)
+google-auth>=2.30,<3
+requests>=2.31,<3

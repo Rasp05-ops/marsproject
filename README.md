@@ -181,6 +181,8 @@ Backend (`backend/.env` locally, Render dashboard in production):
 | `MCP_LIBRARY_URL` ... `MCP_HANDBOOK_URL` | Compose service names | Base URL of each service (MCP endpoint is `<base>/mcp`) |
 | `KNOWLEDGE_CORPUS` | `app/knowledge/corpus.jsonl` | Path of the ingested corpus |
 | `OPAC_RELAY_URL` | unset (fetch the OPAC directly) | MGCL OPAC search through the Vercel relay, for example `https://marsproject-roan.vercel.app/api/opac/search`. Uses `SESSION_SECRET` to sign its requests |
+| `GOOGLE_OAUTH_CLIENT_ID` | unset (Google sign-in off) | Web client ID from Google Cloud. With it set, every API route needs a signed-in IITR account |
+| `AUTH_ALLOWED_DOMAINS` | `iitr.ac.in` | Email domains allowed to sign in with Google (subdomains included) |
 | `AUTH_LOGIN_URL` | unset | Where logins start, for example the Vercel function. With it and `SESSION_SECRET` set, every API route needs a signed-in student |
 | `CHANNELI_CLIENT_ID`, `CHANNELI_CLIENT_SECRET` | unset | Only if this server runs the Channel i exchange itself (it must be able to reach channeli.in) |
 | `CHANNELI_REDIRECT_URI` | `http://localhost:8000/api/auth/channeli/callback` | Must match a redirect URI registered on Channel i |
@@ -203,6 +205,7 @@ Frontend (Vercel): `VITE_API_BASE_URL`, read at build time. The Channel i login 
 | `POST /api/library/books/{id}/reserve` | Always 501: reservations need a library login |
 | `GET /api/auth/config` | `{enabled, provider}`: whether sign-in is on |
 | `GET /api/auth/channeli/login`, `GET /api/auth/channeli/callback` | Channel i OAuth2 login round trip |
+| `POST /api/auth/google` | `{credential}` (a Google ID token) → `{session, expires, user}` for IITR addresses |
 | `GET /api/auth/me` | The signed-in student's own profile, read from their session token |
 | `POST /api/auth/logout` | Sign out (sessions are stateless; the browser drops its token) |
 | `GET /health` | Health check |
@@ -223,7 +226,25 @@ Ports: orchestrator 8000, frontend 5173, MCP services 8001 (library) to 8006 (ha
 
 **Before a demo**: Render's free tier sleeps after about 15 minutes; the first request takes 30–60 s. Open `/health` a minute early, then send one assistant question so MCP discovery is cached.
 
-## Sign in with Channel i
+## Sign in with Google (IITR emails)
+
+This is the sign-in CampusIQ uses in production. Channel i only answers on IITR's network (campus Wi-Fi or the institute VPN), so neither Render nor Vercel can complete a Channel i login; see the next section.
+
+1. The sign-in screen shows Google's own "Sign in with Google" button (Google Identity Services, popup mode).
+2. Google hands the browser an ID token, which the frontend posts to `POST /api/auth/google`.
+3. The backend checks the token with Google's public keys (signature, expiry, issuer, and that it was issued for `GOOGLE_OAUTH_CLIENT_ID`), requires a verified email at `iitr.ac.in` or a subdomain such as `me.iitr.ac.in` (`AUTH_ALLOWED_DOMAINS`), and returns a signed CampusIQ session token. Other addresses get a clear message on the sign-in screen.
+
+Only the name, email and photo are kept, inside the signed session token. Nothing is stored on the server, and no Google client secret is needed.
+
+**Setup**
+
+1. In [Google Cloud Console](https://console.cloud.google.com/), create a project, then open **Google Auth Platform** (APIs & Services → OAuth consent screen). Set the app name to CampusIQ, the audience to **External**, and add your support email. The default `openid`, `email` and `profile` scopes are enough, and publishing to production needs no Google review for them.
+2. Under **Clients**, create an OAuth client ID of type **Web application**. Under **Authorized JavaScript origins**, add `https://marsproject-roan.vercel.app` and `http://localhost:5173`. No redirect URI is needed. Copy the client ID.
+3. On Render, set `GOOGLE_OAUTH_CLIENT_ID` to that client ID and `SESSION_SECRET` to a long random string. Remove `AUTH_LOGIN_URL` and `OPAC_RELAY_URL` while Channel i and the OPAC are unreachable. Nothing changes on Vercel.
+
+Vercel preview URLs are not authorised origins, so Google sign-in only works on the production URL and on localhost.
+
+
 
 CampusIQ uses Channel i (Omniport OAuth2) so only IIT Roorkee students can use it, and each student can see their own details (name, branch, degree, department, year, semester, enrolment number, webmail and bhawan) on the Academics page.
 

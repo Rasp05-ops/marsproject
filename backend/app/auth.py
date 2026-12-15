@@ -37,6 +37,7 @@ import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +52,7 @@ PUBLIC_PATHS = {
     "/api/auth/config",
     "/api/auth/channeli/login",
     "/api/auth/channeli/callback",
+    "/api/auth/google",
     "/docs",
     "/redoc",
     "/openapi.json",
@@ -80,9 +82,25 @@ class AuthSettings:
         return os.getenv("AUTH_LOGIN_URL", "").strip()
 
     @property
-    def enabled(self) -> bool:
+    def channeli_enabled(self) -> bool:
         external = bool(self.login_url and os.getenv("SESSION_SECRET", "").strip())
         return self.has_client or external
+
+    @property
+    def google_client_id(self) -> str:
+        """OAuth client ID from Google Cloud. Setting it turns on Sign in with Google."""
+        return os.getenv("GOOGLE_OAUTH_CLIENT_ID", "").strip()
+
+    @property
+    def allowed_domains(self) -> list[str]:
+        """Email domains allowed to sign in with Google. A domain also covers its subdomains,
+        so iitr.ac.in lets in department addresses such as name@me.iitr.ac.in."""
+        raw = os.getenv("AUTH_ALLOWED_DOMAINS", "iitr.ac.in")
+        return [d.strip().lower().lstrip("@.") for d in raw.split(",") if d.strip()]
+
+    @property
+    def enabled(self) -> bool:
+        return self.channeli_enabled or bool(self.google_client_id)
 
     @property
     def base_url(self) -> str:
@@ -182,6 +200,7 @@ def profile_from_channeli(data: dict[str, Any]) -> dict[str, Any]:
         person = {}
     profile = {
         "sub": str(data.get("userId") or data.get("user_id") or data.get("username") or ""),
+        "provider": "channeli",
         "username": _pick(data, "username"),
         "name": _pick(person, "fullName", "full_name", "shortName", "short_name") or _pick(data, "username"),
         "short_name": _pick(person, "shortName", "short_name"),
@@ -397,8 +416,77 @@ def _frontend_redirect(fragment: dict[str, str]) -> RedirectResponse:
 @router.get("/config")
 def auth_config() -> dict[str, Any]:
     if not settings.enabled:
-        return {"enabled": False, "provider": None, "login_url": None}
-    return {"enabled": True, "provider": "channeli", "login_url": settings.login_url or "/api/auth/channeli/login"}
+        return {"enabled": False, "provider": None, "login_url": None, "google_client_id": None}
+    channeli = settings.channeli_enabled
+    return {
+        "enabled": True,
+        "provider": "google" if settings.google_client_id else "channeli",
+        "login_url": (settings.login_url or "/api/auth/channeli/login") if channeli else None,
+        "google_client_id": settings.google_client_id or None,
+        "allowed_domains": settings.allowed_domains if settings.google_client_id else [],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Sign in with Google (IITR addresses only)
+# ---------------------------------------------------------------------------
+
+GOOGLE_ISSUERS = {"accounts.google.com", "https://accounts.google.com"}
+
+
+class GoogleCredential(BaseModel):
+    credential: str = Field(min_length=20, max_length=4096)
+
+
+def verify_google_id_token(token: str, client_id: str) -> dict[str, Any]:
+    """Check the ID token's signature, expiry and audience with Google's public keys.
+    Raises ValueError if it is not valid."""
+    from google.auth.transport import requests as google_requests
+    from google.oauth2 import id_token
+
+    return id_token.verify_oauth2_token(token, google_requests.Request(), client_id)
+
+
+def email_domain_allowed(email: str) -> bool:
+    """The verified email itself must be at an allowed domain or one of its subdomains."""
+    domain = email.rsplit("@", 1)[-1].lower() if "@" in email else ""
+    return any(domain == allowed or domain.endswith("." + allowed) for allowed in settings.allowed_domains)
+
+
+def profile_from_google(claims: dict[str, Any]) -> dict[str, Any]:
+    if claims.get("iss") not in GOOGLE_ISSUERS:
+        raise HTTPException(status_code=401, detail="This sign-in did not come from Google.")
+    email = str(claims.get("email") or "").lower()
+    if not email or claims.get("email_verified") not in (True, "true"):
+        raise HTTPException(status_code=403, detail="Your Google account needs a verified email address.")
+    if not email_domain_allowed(email):
+        domains = " or ".join(f"@{d}" for d in settings.allowed_domains)
+        raise HTTPException(status_code=403, detail=f"Sign in with your IIT Roorkee email ({domains}).")
+    profile = {
+        "sub": f"google:{claims['sub']}",
+        "provider": "google",
+        "name": str(claims.get("name") or claims.get("given_name") or email.split("@")[0]),
+        "short_name": claims.get("given_name"),
+        "picture": claims.get("picture"),
+        "webmail": email,
+    }
+    return {key: value for key, value in profile.items() if value not in (None, "")}
+
+
+@router.post("/google")
+def google_sign_in(payload: GoogleCredential) -> dict[str, Any]:
+    """Swap a Google ID token from the browser for a CampusIQ session (IITR addresses only)."""
+    client_id = settings.google_client_id
+    if not client_id:
+        raise HTTPException(status_code=404, detail="Google sign-in is not configured.")
+    try:
+        claims = verify_google_id_token(payload.credential, client_id)
+    except ValueError as exc:
+        logger.info("Rejected a Google ID token: %s", exc)
+        raise HTTPException(status_code=401, detail="Google sign-in could not be verified. Try again.") from exc
+    profile = profile_from_google(claims)
+    token, expires = issue_session(profile)
+    return {"session": token, "expires": expires, "user": profile}
 
 
 @router.get("/channeli/login")
