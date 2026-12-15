@@ -180,14 +180,15 @@ Backend (`backend/.env` locally, Render dashboard in production):
 | `USE_MICROSERVICES` | `false` | Call the MCP services over HTTP |
 | `MCP_LIBRARY_URL` ... `MCP_HANDBOOK_URL` | Compose service names | Base URL of each service (MCP endpoint is `<base>/mcp`) |
 | `KNOWLEDGE_CORPUS` | `app/knowledge/corpus.jsonl` | Path of the ingested corpus |
-| `CHANNELI_CLIENT_ID`, `CHANNELI_CLIENT_SECRET` | unset (sign-in off) | Channel i OAuth app. With both set, every API route needs a signed-in student |
+| `AUTH_LOGIN_URL` | unset | Where logins start, for example the Vercel function. With it and `SESSION_SECRET` set, every API route needs a signed-in student |
+| `CHANNELI_CLIENT_ID`, `CHANNELI_CLIENT_SECRET` | unset | Only if this server runs the Channel i exchange itself (it must be able to reach channeli.in) |
 | `CHANNELI_REDIRECT_URI` | `http://localhost:8000/api/auth/channeli/callback` | Must match a redirect URI registered on Channel i |
 | `FRONTEND_URL` | first `FRONTEND_ORIGIN` | Where students land after signing in |
 | `SESSION_SECRET` | random per restart | Signs session tokens. Set it in production, or every restart signs everyone out |
 | `SESSION_TTL_HOURS` | `12` | How long a sign-in lasts |
 | `AUTH_ALLOWED_ROLES` | `Student` | Channel i roles allowed in (comma-separated), or `*` for any role |
 
-Frontend (Vercel): `VITE_API_BASE_URL`, read at build time.
+Frontend (Vercel): `VITE_API_BASE_URL`, read at build time. The Channel i login functions read `CHANNELI_CLIENT_ID`, `CHANNELI_CLIENT_SECRET`, `CHANNELI_REDIRECT_URI`, `SESSION_SECRET`, and optionally `AUTH_ALLOWED_ROLES` and `SESSION_TTL_HOURS` (see "Sign in with Channel i").
 
 ## API
 
@@ -225,21 +226,21 @@ Ports: orchestrator 8000, frontend 5173, MCP services 8001 (library) to 8006 (ha
 
 CampusIQ uses Channel i (Omniport OAuth2) so only IIT Roorkee students can use it, and each student can see their own details (name, branch, degree, department, year, semester, enrolment number, webmail and bhawan) on the Academics page.
 
-1. The frontend sends the browser to `/api/auth/channeli/login` on the backend, which redirects to `https://channeli.in/oauth/authorise/` with a signed `state` (and a matching nonce in a short-lived cookie, against login CSRF).
-2. Channel i returns to `/api/auth/channeli/callback`. The backend swaps the code for an access token with the client secret, reads the profile once, keeps only the fields above, revokes the Channel i token, and checks the person has an active `Student` role.
-3. The backend redirects to the frontend with a signed session token in the URL fragment. The frontend stores it in `localStorage` and sends it as `Authorization: Bearer`.
+**Why part of it runs on Vercel.** IITR does not accept connections from Render's data centres (the token request times out), so the login round trip runs in two Vercel Functions in Mumbai (`frontend/api/auth/channeli/login.js` and `callback.js`; `frontend/vercel.json` pins them to `bom1`). They sign the session token with `SESSION_SECRET`, and the Render backend, which has the same secret, only checks it. The backend has the same routes (`backend/app/auth.py`) for hosts that can reach Channel i, such as a laptop on the campus network.
 
-**No student database.** The session token is signed (HS256, `SESSION_SECRET`), not saved; the profile lives only inside it, and `GET /api/auth/me` returns it only to its owner. Channel i does not share grades, CGPA or attendance, so the app still cannot show those.
+1. The sign-in button goes to `/api/auth/channeli/login` on the Vercel site, which redirects to `https://channeli.in/oauth/authorise/` with a signed `state` (and a matching nonce in a short-lived cookie, against login CSRF).
+2. Channel i returns to `/api/auth/channeli/callback`. The function swaps the code for an access token with the client secret, reads the profile once, keeps only the fields above, revokes the Channel i token, and checks the person has an active `Student` role.
+3. It redirects to the site with the signed session token in the URL fragment. The frontend stores it in `localStorage` and sends it to Render as `Authorization: Bearer`.
+
+**No student database.** The session token is signed (HS256), not saved; the profile lives only inside it, and `GET /api/auth/me` returns it only to its owner. Channel i does not share grades, CGPA or attendance, so the app still cannot show those.
 
 **Setup**
 
-1. Register the app at Channel i's developer page with these redirect URIs and the scopes `person.full_name`, `person.short_name` (optional), `person.display_picture`, `person.roles`, `student.enrolment_number`, `student.branch.name`, `student.branch.degree.name`, `student.branch.department.name`, `student.current_year`, `student.current_semester`, `contact_information.institute_webmail_address`, `residential_information.residence.name`:
-   - `https://marsproject-9ndw.onrender.com/api/auth/channeli/callback`
-   - `http://localhost:8000/api/auth/channeli/callback`
-2. Once IMG approves it, set on Render: `CHANNELI_CLIENT_ID`, `CHANNELI_CLIENT_SECRET`, `CHANNELI_REDIRECT_URI=https://marsproject-9ndw.onrender.com/api/auth/channeli/callback`, `FRONTEND_URL=<your Vercel URL>`, and a long random `SESSION_SECRET` (`python -c "import secrets; print(secrets.token_urlsafe(48))"`). Make sure `FRONTEND_ORIGIN` includes the Vercel URL.
-3. Nothing changes on Vercel: the frontend asks the backend whether sign-in is on.
+1. On Channel i (Developer → CampusIQ), add the redirect URI `https://marsproject-roan.vercel.app/api/auth/channeli/callback`.
+2. On Vercel (Settings → Environment Variables, Production): `CHANNELI_CLIENT_ID`, `CHANNELI_CLIENT_SECRET`, `CHANNELI_REDIRECT_URI=https://marsproject-roan.vercel.app/api/auth/channeli/callback`, and `SESSION_SECRET` (a long random string: `python -c "import secrets; print(secrets.token_urlsafe(48))"`). Optional: `AUTH_ALLOWED_ROLES` (default `Student`, `*` for anyone), `SESSION_TTL_HOURS` (default 12). Redeploy.
+3. On Render: the same `SESSION_SECRET`, and `AUTH_LOGIN_URL=https://marsproject-roan.vercel.app/api/auth/channeli/login`. Render no longer needs the Channel i client ID or secret.
 
-Until the client ID and secret are set, sign-in stays off and the app works as before.
+Until those are set, sign-in stays off and the app works as before. Tests: `cd frontend && npm run test:api` (functions) and `pytest` (backend).
 
 ## Data status and limits
 

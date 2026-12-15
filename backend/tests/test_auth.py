@@ -37,6 +37,7 @@ def enabled(monkeypatch):
     monkeypatch.setenv("CHANNELI_REDIRECT_URI", "http://testserver/api/auth/channeli/callback")
     monkeypatch.setenv("FRONTEND_URL", "https://campusiq.example")
     monkeypatch.delenv("AUTH_ALLOWED_ROLES", raising=False)
+    monkeypatch.delenv("AUTH_LOGIN_URL", raising=False)
 
 
 @pytest.fixture
@@ -63,8 +64,9 @@ def _login(client: TestClient, code: str = "good") -> dict[str, list[str]]:
 def test_routes_are_open_when_sign_in_is_not_configured(monkeypatch):
     monkeypatch.delenv("CHANNELI_CLIENT_ID", raising=False)
     monkeypatch.delenv("CHANNELI_CLIENT_SECRET", raising=False)
+    monkeypatch.delenv("AUTH_LOGIN_URL", raising=False)
     client = TestClient(app)
-    assert client.get("/api/auth/config").json() == {"enabled": False, "provider": None}
+    assert client.get("/api/auth/config").json()["enabled"] is False
     assert client.get("/api/events").status_code == 200
 
 
@@ -183,3 +185,21 @@ def test_unexpected_profile_shape_does_not_crash(enabled, channeli):
     channeli["user"] = {"userId": 5, "person": "unexpected"}
     fragment = _login(TestClient(app))
     assert "session" not in fragment and "auth_error" in fragment
+
+
+def test_login_on_another_host_needs_only_the_shared_secret(monkeypatch):
+    """Production: Vercel runs the Channel i exchange; Render only checks the session token."""
+    monkeypatch.delenv("CHANNELI_CLIENT_ID", raising=False)
+    monkeypatch.delenv("CHANNELI_CLIENT_SECRET", raising=False)
+    monkeypatch.setenv("AUTH_LOGIN_URL", "https://campusiq.example/api/auth/channeli/login")
+    monkeypatch.setenv("SESSION_SECRET", "test-secret")
+    client = TestClient(app)
+    assert client.get("/api/auth/config").json() == {
+        "enabled": True,
+        "provider": "channeli",
+        "login_url": "https://campusiq.example/api/auth/channeli/login",
+    }
+    assert client.get("/api/events").status_code == 401
+    assert client.get("/api/auth/channeli/login", follow_redirects=False).status_code == 404
+    token, _ = auth.issue_session({"sub": "1", "name": "A"})
+    assert client.get("/api/events", headers={"Authorization": f"Bearer {token}"}).status_code == 200

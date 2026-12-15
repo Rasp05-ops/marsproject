@@ -13,8 +13,14 @@ Flow:
 No student data is stored on the server. The session token is signed, not saved, and it
 carries only that student's own profile, which only they can read (`GET /api/auth/me`).
 
-Auth is on only when CHANNELI_CLIENT_ID and CHANNELI_CLIENT_SECRET are set. Without them
-every route stays open, so local development and the tests work without Channel i.
+Render cannot reach channeli.in (IITR blocks it), so in production the login round trip runs
+in Vercel Functions in Mumbai (frontend/api/auth/channeli). They sign the same session token
+with the shared SESSION_SECRET, and this backend only checks it. Set AUTH_LOGIN_URL to the
+Vercel login URL for that. The routes below still work where the backend can reach Channel i.
+
+Auth is on when CHANNELI_CLIENT_ID and CHANNELI_CLIENT_SECRET are set, or when AUTH_LOGIN_URL
+and SESSION_SECRET are. Otherwise every route stays open, so local development and the tests
+work without Channel i.
 """
 
 from __future__ import annotations
@@ -63,8 +69,20 @@ class AuthSettings:
         return os.getenv("CHANNELI_CLIENT_SECRET", "").strip()
 
     @property
-    def enabled(self) -> bool:
+    def has_client(self) -> bool:
+        """This server can run the Channel i code exchange itself."""
         return bool(self.client_id and self.client_secret)
+
+    @property
+    def login_url(self) -> str:
+        """Where the frontend starts a login. Set AUTH_LOGIN_URL when another host runs the
+        exchange (the Vercel functions in frontend/api, which can reach Channel i from India)."""
+        return os.getenv("AUTH_LOGIN_URL", "").strip()
+
+    @property
+    def enabled(self) -> bool:
+        external = bool(self.login_url and os.getenv("SESSION_SECRET", "").strip())
+        return self.has_client or external
 
     @property
     def base_url(self) -> str:
@@ -371,13 +389,15 @@ def _frontend_redirect(fragment: dict[str, str]) -> RedirectResponse:
 
 @router.get("/config")
 def auth_config() -> dict[str, Any]:
-    return {"enabled": settings.enabled, "provider": "channeli" if settings.enabled else None}
+    if not settings.enabled:
+        return {"enabled": False, "provider": None, "login_url": None}
+    return {"enabled": True, "provider": "channeli", "login_url": settings.login_url or "/api/auth/channeli/login"}
 
 
 @router.get("/channeli/login")
 def channeli_login() -> RedirectResponse:
-    if not settings.enabled:
-        raise HTTPException(status_code=404, detail="Channel i login is not configured.")
+    if not settings.has_client:
+        raise HTTPException(status_code=404, detail="Channel i login is not configured on this server.")
     nonce = secrets.token_urlsafe(24)
     query = urlencode({
         "client_id": settings.client_id,
@@ -400,8 +420,8 @@ def channeli_login() -> RedirectResponse:
 
 @router.get("/channeli/callback")
 def channeli_callback(request: Request, code: str | None = None, state: str | None = None, error: str | None = None) -> RedirectResponse:
-    if not settings.enabled:
-        raise HTTPException(status_code=404, detail="Channel i login is not configured.")
+    if not settings.has_client:
+        raise HTTPException(status_code=404, detail="Channel i login is not configured on this server.")
     if error or not code:
         return _frontend_redirect({"auth_error": "Channel i login was cancelled."})
     try:
