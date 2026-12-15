@@ -181,8 +181,16 @@ function Empty({ children }) {
   return <p className="empty">{children}</p>;
 }
 
+function tidyCase(text = "") {
+  // Some IITR Google accounts store names in capitals ("ASHA VERMA"); show them as "Asha Verma".
+  return text === text.toUpperCase()
+    ? text.toLowerCase().replace(/(^|[\s'-])\p{L}/gu, (m) => m.toUpperCase())
+    : text;
+}
+
 function firstName(user) {
-  return user?.short_name || (user?.name || "").split(" ")[0] || "";
+  const name = (user?.short_name || user?.name || "").trim();
+  return tidyCase(name.split(/\s+/)[0] || "");
 }
 
 function initials(name = "") {
@@ -216,7 +224,7 @@ function ProfileCard({ user, onSignOut }) {
         <Avatar user={user} size="avatar-lg" />
         <div>
           <p className="eyebrow">{user.provider === "google" ? "Your account · Google" : "Your details · from Channel i"}</p>
-          <h3>{user.name}</h3>
+          <h3>{tidyCase(user.name)}</h3>
           <small className="muted">Shown only to you. CampusIQ keeps no copy after you sign out.</small>
         </div>
       </div>

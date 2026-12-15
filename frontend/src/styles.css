@@ -844,9 +844,18 @@ h1, h2, h3 { margin: 0; letter-spacing: -0.03em; }
   .shell.with-assistant .hero-visual { display: none; }
 }
 
-@media (max-width: 1180px) {
+@media (max-width: 1440px) {
   .nav-link .nav-icon { display: none; }
   .nav-link { padding: 8px 12px; }
+  .topbar { gap: 12px; padding: 22px 24px; }
+  .top-actions { gap: 8px; }
+  .user-chip { max-width: 140px; }
+}
+
+@media (max-width: 1180px) {
+  .topbar { grid-template-columns: 1fr auto; row-gap: 12px; }
+  .nav { grid-column: 1 / -1; grid-row: 2; overflow-x: auto; justify-self: start; max-width: 100%; }
+  .nav-link { flex: 0 0 auto; }
   .shell.with-assistant .grid-3 { grid-template-columns: 1fr; }
 }
 
