@@ -8,10 +8,11 @@ from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.auth import require_session, router as auth_router
 from app.data import MENU, PROFILE
 from app.mcp_servers import SERVERS
 from app.mcp_servers.academics import academics_server
@@ -78,7 +79,10 @@ app = FastAPI(
     title=os.getenv("APP_NAME", "CampusIQ Backend"),
     description="Unified campus intelligence backend with independent FastMCP data servers.",
     version="0.1.0",
+    # Channel i sign-in guards every route once CHANNELI_CLIENT_ID/SECRET are set (see app/auth.py).
+    dependencies=[Depends(require_session)],
 )
+app.include_router(auth_router)
 
 @app.exception_handler(UnknownMealError)
 async def unknown_meal_handler(request, exc: UnknownMealError):
