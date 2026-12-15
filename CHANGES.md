@@ -4,6 +4,8 @@
 - Students sign in with Channel i (Omniport OAuth2). When `CHANNELI_CLIENT_ID` and `CHANNELI_CLIENT_SECRET` are set, every API route except health and the sign-in flow needs a session; only active `Student` roles get in (`AUTH_ALLOWED_ROLES`).
 - Each student sees their own Channel i details on the Academics page and their name in the top bar. Nothing is stored server-side: the profile lives in a signed, expiring session token, and the Channel i access token is revoked right after the profile is read.
 - New sign-in screen in the existing peach-card and gradient style; sign-out button in the top bar. Tests in `backend/tests/test_auth.py`.
+- Render cannot reach channeli.in (connection timeout), so the login round trip moved to Vercel Functions pinned to Mumbai (`frontend/api/auth/channeli`). They sign the session with the shared `SESSION_SECRET`; Render only verifies it. Channel i failures now show a message on the sign-in screen instead of a 500.
+- Live MGCL library search works in production again: the backend fetches OPAC result pages through a Vercel Function in Mumbai (`OPAC_RELAY_URL`), signing each request with `SESSION_SECRET`, and still parses them itself.
 
 ## New capabilities
 - **Retrieval over official documents**: a sixth MCP server, `handbook`, with BM25 search over 16 official IITR documents (calendars and Senate notifications) and bundled seed notes. Answers cite the document title, page and URL. `python -m app.knowledge.ingest` builds the corpus with pypdf.

@@ -37,6 +37,7 @@ def enabled(monkeypatch):
     monkeypatch.setenv("CHANNELI_REDIRECT_URI", "http://testserver/api/auth/channeli/callback")
     monkeypatch.setenv("FRONTEND_URL", "https://campusiq.example")
     monkeypatch.delenv("AUTH_ALLOWED_ROLES", raising=False)
+    monkeypatch.delenv("AUTH_LOGIN_URL", raising=False)
 
 
 @pytest.fixture
@@ -63,8 +64,9 @@ def _login(client: TestClient, code: str = "good") -> dict[str, list[str]]:
 def test_routes_are_open_when_sign_in_is_not_configured(monkeypatch):
     monkeypatch.delenv("CHANNELI_CLIENT_ID", raising=False)
     monkeypatch.delenv("CHANNELI_CLIENT_SECRET", raising=False)
+    monkeypatch.delenv("AUTH_LOGIN_URL", raising=False)
     client = TestClient(app)
-    assert client.get("/api/auth/config").json() == {"enabled": False, "provider": None}
+    assert client.get("/api/auth/config").json()["enabled"] is False
     assert client.get("/api/events").status_code == 200
 
 
@@ -156,3 +158,48 @@ def test_expired_session_is_rejected(enabled):
     token = auth.jwt.encode(payload, "test-secret", algorithm=auth.SESSION_ALGORITHM)
     response = TestClient(app).get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 401
+
+
+def test_unreachable_channeli_sends_the_student_back_with_a_message(enabled, monkeypatch):
+    def boom(*args, **kwargs):
+        raise auth.httpx.ConnectError("connection refused")
+    monkeypatch.setattr(auth.httpx, "request", boom)
+    fragment = _login(TestClient(app))
+    assert "session" not in fragment
+    assert "could not reach Channel i" in fragment["auth_error"][0]
+
+
+def test_non_json_token_response_is_an_error_not_a_crash(enabled, monkeypatch):
+    monkeypatch.setattr(auth.httpx, "request", lambda *a, **k: auth.httpx.Response(200, text="<html>blocked</html>"))
+    fragment = _login(TestClient(app))
+    assert "session" not in fragment and "auth_error" in fragment
+
+
+def test_bad_client_secret_is_reported(enabled, monkeypatch):
+    monkeypatch.setattr(auth.httpx, "request", lambda *a, **k: auth.httpx.Response(401, json={"error": "invalid_client"}))
+    fragment = _login(TestClient(app))
+    assert "client ID or secret" in fragment["auth_error"][0]
+
+
+def test_unexpected_profile_shape_does_not_crash(enabled, channeli):
+    channeli["user"] = {"userId": 5, "person": "unexpected"}
+    fragment = _login(TestClient(app))
+    assert "session" not in fragment and "auth_error" in fragment
+
+
+def test_login_on_another_host_needs_only_the_shared_secret(monkeypatch):
+    """Production: Vercel runs the Channel i exchange; Render only checks the session token."""
+    monkeypatch.delenv("CHANNELI_CLIENT_ID", raising=False)
+    monkeypatch.delenv("CHANNELI_CLIENT_SECRET", raising=False)
+    monkeypatch.setenv("AUTH_LOGIN_URL", "https://campusiq.example/api/auth/channeli/login")
+    monkeypatch.setenv("SESSION_SECRET", "test-secret")
+    client = TestClient(app)
+    assert client.get("/api/auth/config").json() == {
+        "enabled": True,
+        "provider": "channeli",
+        "login_url": "https://campusiq.example/api/auth/channeli/login",
+    }
+    assert client.get("/api/events").status_code == 401
+    assert client.get("/api/auth/channeli/login", follow_redirects=False).status_code == 404
+    token, _ = auth.issue_session({"sub": "1", "name": "A"})
+    assert client.get("/api/events", headers={"Authorization": f"Bearer {token}"}).status_code == 200

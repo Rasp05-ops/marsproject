@@ -13,8 +13,14 @@ Flow:
 No student data is stored on the server. The session token is signed, not saved, and it
 carries only that student's own profile, which only they can read (`GET /api/auth/me`).
 
-Auth is on only when CHANNELI_CLIENT_ID and CHANNELI_CLIENT_SECRET are set. Without them
-every route stays open, so local development and the tests work without Channel i.
+Render cannot reach channeli.in (IITR blocks it), so in production the login round trip runs
+in Vercel Functions in Mumbai (frontend/api/auth/channeli). They sign the same session token
+with the shared SESSION_SECRET, and this backend only checks it. Set AUTH_LOGIN_URL to the
+Vercel login URL for that. The routes below still work where the backend can reach Channel i.
+
+Auth is on when CHANNELI_CLIENT_ID and CHANNELI_CLIENT_SECRET are set, or when AUTH_LOGIN_URL
+and SESSION_SECRET are. Otherwise every route stays open, so local development and the tests
+work without Channel i.
 """
 
 from __future__ import annotations
@@ -63,8 +69,20 @@ class AuthSettings:
         return os.getenv("CHANNELI_CLIENT_SECRET", "").strip()
 
     @property
-    def enabled(self) -> bool:
+    def has_client(self) -> bool:
+        """This server can run the Channel i code exchange itself."""
         return bool(self.client_id and self.client_secret)
+
+    @property
+    def login_url(self) -> str:
+        """Where the frontend starts a login. Set AUTH_LOGIN_URL when another host runs the
+        exchange (the Vercel functions in frontend/api, which can reach Channel i from India)."""
+        return os.getenv("AUTH_LOGIN_URL", "").strip()
+
+    @property
+    def enabled(self) -> bool:
+        external = bool(self.login_url and os.getenv("SESSION_SECRET", "").strip())
+        return self.has_client or external
 
     @property
     def base_url(self) -> str:
@@ -159,7 +177,9 @@ def _role_names(person: dict[str, Any]) -> list[str]:
 
 def profile_from_channeli(data: dict[str, Any]) -> dict[str, Any]:
     """Keep only the fields CampusIQ shows the student. Everything else is dropped."""
-    person = data.get("person") or {}
+    person = data.get("person")
+    if not isinstance(person, dict):
+        person = {}
     profile = {
         "sub": str(data.get("userId") or data.get("user_id") or data.get("username") or ""),
         "username": _pick(data, "username"),
@@ -207,6 +227,13 @@ def issue_session(profile: dict[str, Any]) -> tuple[str, int]:
     expires = now + int(settings.session_hours * 3600)
     payload = {"profile": profile, "sub": profile["sub"], "iss": SESSION_ISSUER, "iat": now, "exp": expires}
     return jwt.encode(payload, settings.session_secret, algorithm=SESSION_ALGORITHM), expires
+
+
+def relay_token(ttl_seconds: int = 60) -> str:
+    """Short-lived token the backend sends to the Vercel OPAC relay (frontend/api/opac/search.js)."""
+    now = int(time.time())
+    payload = {"purpose": "opac-relay", "iat": now, "exp": now + ttl_seconds}
+    return jwt.encode(payload, settings.session_secret, algorithm=SESSION_ALGORITHM)
 
 
 def read_session(token: str) -> dict[str, Any]:
@@ -273,9 +300,34 @@ def _check_state(state: str | None, cookie_nonce: str | None) -> None:
 # Channel i API calls
 # ---------------------------------------------------------------------------
 
+CHANNELI_HEADERS = {"Accept": "application/json", "User-Agent": "CampusIQ/1.0 (+https://github.com/Rasp05-ops/marsproject)"}
+
+
+def _channeli_request(method: str, path: str, step: str, **kwargs: Any) -> httpx.Response:
+    """Call Channel i, turning network failures into a clear error instead of a crash."""
+    headers = {**CHANNELI_HEADERS, **kwargs.pop("headers", {})}
+    try:
+        return httpx.request(method, f"{settings.base_url}{path}", headers=headers, timeout=20.0, **kwargs)
+    except httpx.HTTPError as exc:
+        logger.error("Channel i %s failed: could not reach %s (%s: %s)", step, settings.base_url, type(exc).__name__, exc)
+        raise HTTPException(status_code=502, detail="The server could not reach Channel i. Try again in a minute.") from exc
+
+
+def _json_or_none(resp: httpx.Response, step: str) -> Any:
+    try:
+        return resp.json()
+    except ValueError:
+        logger.error(
+            "Channel i %s returned HTTP %s with non-JSON body (content-type %s): %.300s",
+            step, resp.status_code, resp.headers.get("content-type"), resp.text,
+        )
+        return None
+
 def exchange_code(code: str) -> str:
-    resp = httpx.post(
-        f"{settings.base_url}/open_auth/token/",
+    resp = _channeli_request(
+        "POST",
+        "/open_auth/token/",
+        "token exchange",
         data={
             "client_id": settings.client_id,
             "client_secret": settings.client_secret,
@@ -283,41 +335,48 @@ def exchange_code(code: str) -> str:
             "redirect_uri": settings.redirect_uri,
             "code": code,
         },
-        timeout=15.0,
     )
-    token = resp.json().get("access_token") if resp.status_code == 200 else None
+    body = _json_or_none(resp, "token exchange")
+    token = body.get("access_token") if resp.status_code == 200 and isinstance(body, dict) else None
     if not token:
-        logger.warning("Channel i token exchange failed with HTTP %s", resp.status_code)
+        # Channel i's OAuth errors (invalid_grant, invalid_client, ...) carry no secrets; log them.
+        error = body.get("error") if isinstance(body, dict) else None
+        logger.error("Channel i token exchange failed: HTTP %s, error=%s", resp.status_code, error)
+        if error == "invalid_client":
+            raise HTTPException(status_code=502, detail="Channel i rejected the app's client ID or secret. Check the Render settings.")
         raise HTTPException(status_code=502, detail="Channel i did not accept the login. Try again.")
     return token
 
 
 def fetch_user_data(access_token: str) -> dict[str, Any]:
-    resp = httpx.get(
-        f"{settings.base_url}/open_auth/get_user_data/",
+    resp = _channeli_request(
+        "GET",
+        "/open_auth/get_user_data/",
+        "user data",
         headers={"Authorization": f"Bearer {access_token}"},
-        timeout=15.0,
     )
-    if resp.status_code != 200:
-        logger.warning("Channel i user data request failed with HTTP %s", resp.status_code)
+    body = _json_or_none(resp, "user data")
+    if resp.status_code != 200 or not isinstance(body, dict):
+        logger.error("Channel i user data request failed: HTTP %s", resp.status_code)
         raise HTTPException(status_code=502, detail="Could not read your Channel i profile. Try again.")
-    return resp.json()
+    return body
 
 
 def revoke_token(access_token: str) -> None:
     """CampusIQ reads the profile once, so it gives the Channel i token back straight away."""
     try:
-        httpx.post(
-            f"{settings.base_url}/open_auth/revoke_token/",
+        _channeli_request(
+            "POST",
+            "/open_auth/revoke_token/",
+            "token revocation",
             data={
                 "client_id": settings.client_id,
                 "client_secret": settings.client_secret,
                 "token": access_token,
                 "token_type_hint": "access_token",
             },
-            timeout=10.0,
         )
-    except httpx.HTTPError:
+    except HTTPException:
         logger.info("Channel i token revocation failed; the token expires on its own.")
 
 
@@ -337,13 +396,15 @@ def _frontend_redirect(fragment: dict[str, str]) -> RedirectResponse:
 
 @router.get("/config")
 def auth_config() -> dict[str, Any]:
-    return {"enabled": settings.enabled, "provider": "channeli" if settings.enabled else None}
+    if not settings.enabled:
+        return {"enabled": False, "provider": None, "login_url": None}
+    return {"enabled": True, "provider": "channeli", "login_url": settings.login_url or "/api/auth/channeli/login"}
 
 
 @router.get("/channeli/login")
 def channeli_login() -> RedirectResponse:
-    if not settings.enabled:
-        raise HTTPException(status_code=404, detail="Channel i login is not configured.")
+    if not settings.has_client:
+        raise HTTPException(status_code=404, detail="Channel i login is not configured on this server.")
     nonce = secrets.token_urlsafe(24)
     query = urlencode({
         "client_id": settings.client_id,
@@ -366,8 +427,8 @@ def channeli_login() -> RedirectResponse:
 
 @router.get("/channeli/callback")
 def channeli_callback(request: Request, code: str | None = None, state: str | None = None, error: str | None = None) -> RedirectResponse:
-    if not settings.enabled:
-        raise HTTPException(status_code=404, detail="Channel i login is not configured.")
+    if not settings.has_client:
+        raise HTTPException(status_code=404, detail="Channel i login is not configured on this server.")
     if error or not code:
         return _frontend_redirect({"auth_error": "Channel i login was cancelled."})
     try:
@@ -378,9 +439,12 @@ def channeli_callback(request: Request, code: str | None = None, state: str | No
         finally:
             revoke_token(access_token)
         check_allowed(profile)
+        token, expires = issue_session(profile)
     except HTTPException as exc:
         return _frontend_redirect({"auth_error": str(exc.detail)})
-    token, expires = issue_session(profile)
+    except Exception:  # noqa: BLE001 - never leave the student on a bare 500 page
+        logger.exception("Channel i login failed unexpectedly")
+        return _frontend_redirect({"auth_error": "Sign-in failed on the server. Try again, and tell the CampusIQ team if it keeps happening."})
     return _frontend_redirect({"session": token, "expires": str(expires)})
 
 

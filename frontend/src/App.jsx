@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
 const MGCL_OPAC_SEARCH = "http://opac.mgcl.iitr.ac.in/cgi-bin/koha/opac-search.pl";
-const CHANNELI_LOGIN_URL = `${API_BASE}/api/auth/channeli/login`;
 const SESSION_KEY = "campusiq_session";
 const SIGNED_OUT_EVENT = "campusiq:signed-out";
 
@@ -247,7 +246,14 @@ function Splash({ children }) {
   );
 }
 
-function SignIn({ error }) {
+// The backend says where logins start: in production, the Vercel functions on this site
+// (frontend/api/auth/channeli), because only they can reach Channel i from India.
+function loginHref(loginUrl) {
+  if (!loginUrl) return `${API_BASE}/api/auth/channeli/login`;
+  return /^https?:\/\//.test(loginUrl) ? loginUrl : `${API_BASE}${loginUrl}`;
+}
+
+function SignIn({ error, loginUrl }) {
   return (
     <div className="backdrop">
       <main className="signin">
@@ -272,7 +278,7 @@ function SignIn({ error }) {
               <Icon name="ti-alert-circle" /> {error}
             </div>
           )}
-          <a className="btn btn-primary" href={CHANNELI_LOGIN_URL}>
+          <a className="btn btn-primary" href={loginHref(loginUrl)}>
             <span className="btn-icon"><Icon name="ti-arrow-right" /></span>
             Sign in with Channel i
           </a>
@@ -342,7 +348,7 @@ export default function App() {
 
   const ready = Boolean(authConfig) && (!authConfig.enabled || Boolean(session));
   if (!authConfig) return <Splash>Connecting to CampusIQ… The server can take up to a minute to wake up.</Splash>;
-  if (!ready) return <SignIn error={authError} />;
+  if (!ready) return <SignIn error={authError} loginUrl={authConfig.login_url} />;
   return <Dashboard user={user} onSignOut={authConfig.enabled ? signOut : null} />;
 }
 
