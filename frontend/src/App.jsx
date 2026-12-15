@@ -2,6 +2,37 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
 const MGCL_OPAC_SEARCH = "http://opac.mgcl.iitr.ac.in/cgi-bin/koha/opac-search.pl";
+const CHANNELI_LOGIN_URL = `${API_BASE}/api/auth/channeli/login`;
+const SESSION_KEY = "campusiq_session";
+const SIGNED_OUT_EVENT = "campusiq:signed-out";
+
+// The signed-in student's session token, kept only in this browser.
+function readStoredSession() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SESSION_KEY) || "null");
+    if (saved?.token && (!saved.expires || saved.expires * 1000 > Date.now())) return saved;
+  } catch {
+    // Unreadable value: fall through and clear it.
+  }
+  localStorage.removeItem(SESSION_KEY);
+  return null;
+}
+
+// Channel i login comes back to the site as #session=...&expires=... or #auth_error=...
+// Read it once, store the session, and clear it from the address bar.
+function takeLoginResult() {
+  const params = new URLSearchParams(window.location.hash.slice(1));
+  if (!params.has("session") && !params.has("auth_error")) return "";
+  window.history.replaceState(null, "", window.location.pathname + window.location.search);
+  const token = params.get("session");
+  if (token) {
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ token, expires: Number(params.get("expires")) || 0 }));
+    return "";
+  }
+  return params.get("auth_error") || "Sign-in did not complete. Try again.";
+}
+
+const LOGIN_ERROR = takeLoginResult();
 
 const NAV_ITEMS = [
   { id: "home", icon: "ti-home", label: "Home" },
@@ -76,11 +107,20 @@ function formatSources(tools = []) {
   return labels.join(" + ");
 }
 
-async function fetchJSON(path, options) {
+async function fetchJSON(path, options = {}) {
+  const session = readStoredSession();
   const response = await fetch(`${API_BASE}${path}`, {
-    headers: { "Content-Type": "application/json" },
     ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...(session ? { Authorization: `Bearer ${session.token}` } : {}),
+      ...options.headers,
+    },
   });
+  if (response.status === 401 && session) {
+    localStorage.removeItem(SESSION_KEY);
+    window.dispatchEvent(new Event(SIGNED_OUT_EVENT));
+  }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     throw new Error(data.detail || `Request failed: ${response.status}`);
@@ -142,6 +182,111 @@ function Empty({ children }) {
   return <p className="empty">{children}</p>;
 }
 
+function firstName(user) {
+  return user?.short_name || (user?.name || "").split(" ")[0] || "";
+}
+
+function initials(name = "") {
+  return name.split(" ").filter(Boolean).slice(0, 2).map((part) => part[0].toUpperCase()).join("") || "?";
+}
+
+function Avatar({ user, size = "" }) {
+  const [broken, setBroken] = useState(false);
+  if (user?.picture && !broken) {
+    return <img className={`avatar ${size}`} src={user.picture} alt="" onError={() => setBroken(true)} />;
+  }
+  return <span className={`avatar ${size}`} aria-hidden="true">{initials(user?.name)}</span>;
+}
+
+const PROFILE_FIELDS = [
+  ["enrolment_number", "Enrolment number"],
+  ["branch", "Branch"],
+  ["degree", "Degree"],
+  ["department", "Department"],
+  ["current_year", "Year"],
+  ["current_semester", "Semester"],
+  ["bhawan", "Bhawan"],
+  ["webmail", "Institute webmail"],
+];
+
+function ProfileCard({ user }) {
+  const fields = PROFILE_FIELDS.filter(([key]) => user[key] !== undefined && user[key] !== "");
+  return (
+    <Card className="profile-card">
+      <div className="profile-head">
+        <Avatar user={user} size="avatar-lg" />
+        <div>
+          <p className="eyebrow">Your details · from Channel i</p>
+          <h3>{user.name}</h3>
+          <small className="muted">Shown only to you. CampusIQ keeps no copy after you sign out.</small>
+        </div>
+      </div>
+      {fields.length > 0 ? (
+        <div className="kv-grid">
+          {fields.map(([key, label]) => (
+            <div key={key}><small>{label}</small><strong>{String(user[key])}</strong></div>
+          ))}
+        </div>
+      ) : (
+        <Empty>Channel i did not share any academic details for your account.</Empty>
+      )}
+    </Card>
+  );
+}
+
+function Splash({ children }) {
+  return (
+    <div className="backdrop">
+      <div className="signin">
+        <div className="signin-card compact">
+          <span className="brand-mark"><Icon name="ti-cpu" /></span>
+          <p className="lead">{children}</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SignIn({ error }) {
+  return (
+    <div className="backdrop">
+      <main className="signin">
+        <div className="signin-card">
+          <div className="signin-brand">
+            <span className="brand-mark"><Icon name="ti-cpu" /></span>
+            <span className="brand-text">
+              <strong>CampusIQ</strong>
+              <small>IIT Roorkee</small>
+            </span>
+          </div>
+          <h1>
+            <span className="gradient-text">Your campus,</span><br />
+            in one place.
+          </h1>
+          <p className="lead">
+            Sign in with your Channel i account for library search, mess menus, institute dates,
+            official notices, an AI assistant and your own student details.
+          </p>
+          {error && (
+            <div className="banner banner-bad" role="alert">
+              <Icon name="ti-alert-circle" /> {error}
+            </div>
+          )}
+          <a className="btn btn-primary" href={CHANNELI_LOGIN_URL}>
+            <span className="btn-icon"><Icon name="ti-arrow-right" /></span>
+            Sign in with Channel i
+          </a>
+          <ul className="hero-points">
+            <li>For IITR students</li>
+            <li>Your details are shown only to you</li>
+            <li>No student database</li>
+          </ul>
+        </div>
+      </main>
+    </div>
+  );
+}
+
 function DateBadge({ value }) {
   const { month, day } = dateParts(value);
   return (
@@ -153,6 +298,55 @@ function DateBadge({ value }) {
 }
 
 export default function App() {
+  const [authConfig, setAuthConfig] = useState(null);
+  const [session, setSession] = useState(() => readStoredSession());
+  const [user, setUser] = useState(null);
+  const [authError, setAuthError] = useState(LOGIN_ERROR);
+
+  useEffect(() => {
+    let alive = true;
+    fetchJSON("/api/auth/config")
+      .then((data) => alive && setAuthConfig(data))
+      // If the backend cannot be reached, show the app; its own banner explains the outage.
+      .catch(() => alive && setAuthConfig({ enabled: false }));
+    function onSignedOut() {
+      setSession(null);
+      setUser(null);
+      setAuthError("Your session has ended. Sign in again.");
+    }
+    window.addEventListener(SIGNED_OUT_EVENT, onSignedOut);
+    return () => {
+      alive = false;
+      window.removeEventListener(SIGNED_OUT_EVENT, onSignedOut);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!authConfig?.enabled || !session) return undefined;
+    let alive = true;
+    fetchJSON("/api/auth/me")
+      .then((data) => alive && setUser(data))
+      .catch(() => alive && setUser(null));
+    return () => {
+      alive = false;
+    };
+  }, [authConfig, session]);
+
+  function signOut() {
+    fetchJSON("/api/auth/logout", { method: "POST" }).catch(() => {});
+    localStorage.removeItem(SESSION_KEY);
+    setSession(null);
+    setUser(null);
+    setAuthError("");
+  }
+
+  const ready = Boolean(authConfig) && (!authConfig.enabled || Boolean(session));
+  if (!authConfig) return <Splash>Connecting to CampusIQ… The server can take up to a minute to wake up.</Splash>;
+  if (!ready) return <SignIn error={authError} />;
+  return <Dashboard user={user} onSignOut={authConfig.enabled ? signOut : null} />;
+}
+
+function Dashboard({ user, onSignOut }) {
   const [active, setActive] = useState("home");
   const [aiOpen, setAiOpen] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -373,6 +567,12 @@ export default function App() {
           </nav>
 
           <div className="top-actions">
+            {user && (
+              <div className="user-chip" title={user.webmail || user.name}>
+                <Avatar user={user} />
+                <span className="user-name">{firstName(user)}</span>
+              </div>
+            )}
             <button className="icon-btn" title="Refresh campus data" aria-label="Refresh campus data"
               onClick={() => loadCampusData().catch((err) => setError(err.message))}>
               <Icon name="ti-refresh" />
@@ -385,6 +585,11 @@ export default function App() {
               onClick={() => setAiOpen((open) => !open)}>
               <Icon name="ti-sparkles" />
             </button>
+            {onSignOut && (
+              <button className="icon-btn" title="Sign out" aria-label="Sign out" onClick={onSignOut}>
+                <Icon name="ti-logout" />
+              </button>
+            )}
           </div>
         </header>
 
@@ -438,7 +643,7 @@ export default function App() {
                   <div className="hero-copy">
                     <p className="eyebrow">{formatFullDate(profile.today)}</p>
                     <h1>
-                      <span className="gradient-text">{timeGreeting()}.</span><br />
+                      <span className="gradient-text">{timeGreeting()}{user ? `, ${firstName(user)}` : ""}.</span><br />
                       Your campus, in one place.
                     </h1>
                     <p className="lead">
@@ -455,7 +660,7 @@ export default function App() {
                     <ul className="hero-points">
                       <li>Official calendar dates</li>
                       <li>Live catalogue and notices</li>
-                      <li>No personal data stored</li>
+                      <li>No student database</li>
                     </ul>
                   </div>
 
@@ -675,7 +880,8 @@ export default function App() {
 
                 {!loading && active === "academics" && (
                   <>
-                    <div className="grid grid-2">
+                    {user && <ProfileCard user={user} />}
+                    <div className={`grid grid-2 ${user ? "spaced-top" : ""}`}>
                       <Card>
                         <CardTitle>Exam schedule</CardTitle>
                         {exams.map((exam) => (
@@ -692,9 +898,11 @@ export default function App() {
 
                       <Card className="private-card">
                         <span className="private-icon"><Icon name="ti-lock" /></span>
-                        <h3>Your grades and attendance stay private</h3>
+                        <h3>{user ? "Grades and attendance aren't shared" : "Your grades and attendance stay private"}</h3>
                         <p className="small">
-                          {personalRecord?.message || "CampusIQ is shared by every student, so it does not store or show anyone's CGPA, grades, attendance or courses."}
+                          {user
+                            ? "Channel i does not share CGPA, grades or attendance with other apps, so CampusIQ cannot show them. Check them on the institute's academic portal."
+                            : personalRecord?.message || "CampusIQ is shared by every student, so it does not store or show anyone's CGPA, grades, attendance or courses."}
                         </p>
                         <button className="btn btn-outline btn-sm" onClick={() => askAssistant("What is the attendance policy?")}>
                           Ask about the attendance policy
@@ -753,7 +961,7 @@ export default function App() {
             )}
 
             <p className="footnote">
-              Sample data fills sources that have no public feed and is always labeled MOCK DATA. CampusIQ keeps no personal student records.
+              Sample data fills sources that have no public feed and is always labeled MOCK DATA. CampusIQ keeps no database of student records{user ? "; your Channel i details stay in your own session" : ""}.
             </p>
           </main>
 

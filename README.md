@@ -180,6 +180,12 @@ Backend (`backend/.env` locally, Render dashboard in production):
 | `USE_MICROSERVICES` | `false` | Call the MCP services over HTTP |
 | `MCP_LIBRARY_URL` ... `MCP_HANDBOOK_URL` | Compose service names | Base URL of each service (MCP endpoint is `<base>/mcp`) |
 | `KNOWLEDGE_CORPUS` | `app/knowledge/corpus.jsonl` | Path of the ingested corpus |
+| `CHANNELI_CLIENT_ID`, `CHANNELI_CLIENT_SECRET` | unset (sign-in off) | Channel i OAuth app. With both set, every API route needs a signed-in student |
+| `CHANNELI_REDIRECT_URI` | `http://localhost:8000/api/auth/channeli/callback` | Must match a redirect URI registered on Channel i |
+| `FRONTEND_URL` | first `FRONTEND_ORIGIN` | Where students land after signing in |
+| `SESSION_SECRET` | random per restart | Signs session tokens. Set it in production, or every restart signs everyone out |
+| `SESSION_TTL_HOURS` | `12` | How long a sign-in lasts |
+| `AUTH_ALLOWED_ROLES` | `Student` | Channel i roles allowed in (comma-separated), or `*` for any role |
 
 Frontend (Vercel): `VITE_API_BASE_URL`, read at build time.
 
@@ -193,6 +199,10 @@ Frontend (Vercel): `VITE_API_BASE_URL`, read at build time.
 | `GET /api/mcp/tools`, `POST /api/mcp/call` | Tools discovered over MCP (with schemas) and direct tool calls |
 | `GET /api/dashboard`, `/api/library/books`, `/api/library/stats`, `/api/cafeteria/menu[/{meal}]`, `/api/events`, `/api/academics`, `/api/academics/low-attendance`, `/api/notices` | Dashboard data |
 | `POST /api/library/books/{id}/reserve` | Always 501: reservations need a library login |
+| `GET /api/auth/config` | `{enabled, provider}`: whether sign-in is on |
+| `GET /api/auth/channeli/login`, `GET /api/auth/channeli/callback` | Channel i OAuth2 login round trip |
+| `GET /api/auth/me` | The signed-in student's own profile, read from their session token |
+| `POST /api/auth/logout` | Sign out (sessions are stateless; the browser drops its token) |
 | `GET /health` | Health check |
 
 ## Docker (microservice mode)
@@ -210,6 +220,26 @@ Ports: orchestrator 8000, frontend 5173, MCP services 8001 (library) to 8006 (ha
 **Vercel (frontend)**: root `frontend/`, build `npm run build`, output `dist`, env `VITE_API_BASE_URL`.
 
 **Before a demo**: Render's free tier sleeps after about 15 minutes; the first request takes 30–60 s. Open `/health` a minute early, then send one assistant question so MCP discovery is cached.
+
+## Sign in with Channel i
+
+CampusIQ uses Channel i (Omniport OAuth2) so only IIT Roorkee students can use it, and each student can see their own details (name, branch, degree, department, year, semester, enrolment number, webmail and bhawan) on the Academics page.
+
+1. The frontend sends the browser to `/api/auth/channeli/login` on the backend, which redirects to `https://channeli.in/oauth/authorise/` with a signed `state` (and a matching nonce in a short-lived cookie, against login CSRF).
+2. Channel i returns to `/api/auth/channeli/callback`. The backend swaps the code for an access token with the client secret, reads the profile once, keeps only the fields above, revokes the Channel i token, and checks the person has an active `Student` role.
+3. The backend redirects to the frontend with a signed session token in the URL fragment. The frontend stores it in `localStorage` and sends it as `Authorization: Bearer`.
+
+**No student database.** The session token is signed (HS256, `SESSION_SECRET`), not saved; the profile lives only inside it, and `GET /api/auth/me` returns it only to its owner. Channel i does not share grades, CGPA or attendance, so the app still cannot show those.
+
+**Setup**
+
+1. Register the app at Channel i's developer page with these redirect URIs and the scopes `person.full_name`, `person.short_name` (optional), `person.display_picture`, `person.roles`, `student.enrolment_number`, `student.branch.name`, `student.branch.degree.name`, `student.branch.department.name`, `student.current_year`, `student.current_semester`, `contact_information.institute_webmail_address`, `residential_information.residence.name`:
+   - `https://marsproject-9ndw.onrender.com/api/auth/channeli/callback`
+   - `http://localhost:8000/api/auth/channeli/callback`
+2. Once IMG approves it, set on Render: `CHANNELI_CLIENT_ID`, `CHANNELI_CLIENT_SECRET`, `CHANNELI_REDIRECT_URI=https://marsproject-9ndw.onrender.com/api/auth/channeli/callback`, `FRONTEND_URL=<your Vercel URL>`, and a long random `SESSION_SECRET` (`python -c "import secrets; print(secrets.token_urlsafe(48))"`). Make sure `FRONTEND_ORIGIN` includes the Vercel URL.
+3. Nothing changes on Vercel: the frontend asks the backend whether sign-in is on.
+
+Until the client ID and secret are set, sign-in stays off and the app works as before.
 
 ## Data status and limits
 
