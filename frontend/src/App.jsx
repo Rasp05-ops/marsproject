@@ -215,7 +215,7 @@ function ProfileCard({ user }) {
       <div className="profile-head">
         <Avatar user={user} size="avatar-lg" />
         <div>
-          <p className="eyebrow">Your details · from Channel i</p>
+          <p className="eyebrow">{user.provider === "google" ? "Your account · Google" : "Your details · from Channel i"}</p>
           <h3>{user.name}</h3>
           <small className="muted">Shown only to you. CampusIQ keeps no copy after you sign out.</small>
         </div>
@@ -253,7 +253,67 @@ function loginHref(loginUrl) {
   return /^https?:\/\//.test(loginUrl) ? loginUrl : `${API_BASE}${loginUrl}`;
 }
 
-function SignIn({ error, loginUrl }) {
+const GOOGLE_SCRIPT_URL = "https://accounts.google.com/gsi/client";
+let googleScript;
+
+function loadGoogleScript() {
+  if (window.google?.accounts?.id) return Promise.resolve();
+  if (!googleScript) {
+    googleScript = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = GOOGLE_SCRIPT_URL;
+      script.async = true;
+      script.onload = () => resolve();
+      script.onerror = () => {
+        googleScript = undefined;
+        reject(new Error("Google sign-in could not load"));
+      };
+      document.head.appendChild(script);
+    });
+  }
+  return googleScript;
+}
+
+// Google's own "Sign in with Google" button. It hands back an ID token, which the
+// backend checks (signature, audience, IITR address) before it issues a session.
+function GoogleButton({ clientId, onCredential, onError }) {
+  const slot = useRef(null);
+  const callbacks = useRef({ onCredential, onError });
+  callbacks.current = { onCredential, onError };
+
+  useEffect(() => {
+    let alive = true;
+    loadGoogleScript()
+      .then(() => {
+        if (!alive || !slot.current) return;
+        window.google.accounts.id.initialize({
+          client_id: clientId,
+          callback: (response) => callbacks.current.onCredential(response.credential),
+          ux_mode: "popup",
+          auto_select: false,
+          cancel_on_tap_outside: true,
+        });
+        window.google.accounts.id.renderButton(slot.current, {
+          type: "standard",
+          theme: "filled_black",
+          size: "large",
+          shape: "pill",
+          text: "signin_with",
+          logo_alignment: "left",
+          width: Math.min(320, slot.current.offsetWidth || 320),
+        });
+      })
+      .catch(() => alive && callbacks.current.onError("Google sign-in could not load. Check your connection and refresh."));
+    return () => {
+      alive = false;
+    };
+  }, [clientId]);
+
+  return <div ref={slot} className="google-button" />;
+}
+
+function SignIn({ error, config, busy, onGoogleCredential, onError }) {
+  const domains = (config.allowed_domains || []).map((domain) => `@${domain}`).join(" or ") || "IITR";
   return (
     <div className="backdrop">
       <main className="signin">
@@ -270,20 +330,29 @@ function SignIn({ error, loginUrl }) {
             in one place.
           </h1>
           <p className="lead">
-            Sign in with your Channel i account for library search, mess menus, institute dates,
-            official notices, an AI assistant and your own student details.
+            {config.google_client_id
+              ? `Sign in with your IIT Roorkee Google account (${domains}) for library search, mess menus, institute dates, official notices and an AI assistant.`
+              : "Sign in with your Channel i account for library search, mess menus, institute dates, official notices, an AI assistant and your own student details."}
           </p>
           {error && (
             <div className="banner banner-bad" role="alert">
               <Icon name="ti-alert-circle" /> {error}
             </div>
           )}
-          <a className="btn btn-primary" href={loginHref(loginUrl)}>
-            <span className="btn-icon"><Icon name="ti-arrow-right" /></span>
-            Sign in with Channel i
-          </a>
+          {config.google_client_id && (
+            <div className="signin-actions" aria-busy={busy}>
+              <GoogleButton clientId={config.google_client_id} onCredential={onGoogleCredential} onError={onError} />
+              {busy && <span className="muted small">Signing you in…</span>}
+            </div>
+          )}
+          {config.login_url && (
+            <a className={`btn ${config.google_client_id ? "btn-outline" : "btn-primary"}`} href={loginHref(config.login_url)}>
+              <span className="btn-icon"><Icon name="ti-arrow-right" /></span>
+              Sign in with Channel i
+            </a>
+          )}
           <ul className="hero-points">
-            <li>For IITR students</li>
+            <li>{config.google_client_id ? "IITR email accounts only" : "For IITR students"}</li>
             <li>Your details are shown only to you</li>
             <li>No student database</li>
           </ul>
@@ -338,7 +407,26 @@ export default function App() {
     };
   }, [authConfig, session]);
 
+  const [signingIn, setSigningIn] = useState(false);
+
+  async function signInWithGoogle(credential) {
+    setAuthError("");
+    setSigningIn(true);
+    try {
+      const data = await fetchJSON("/api/auth/google", { method: "POST", body: JSON.stringify({ credential }) });
+      const saved = { token: data.session, expires: data.expires };
+      localStorage.setItem(SESSION_KEY, JSON.stringify(saved));
+      setUser(data.user);
+      setSession(saved);
+    } catch (err) {
+      setAuthError(err.message);
+    } finally {
+      setSigningIn(false);
+    }
+  }
+
   function signOut() {
+    window.google?.accounts?.id?.disableAutoSelect();
     fetchJSON("/api/auth/logout", { method: "POST" }).catch(() => {});
     localStorage.removeItem(SESSION_KEY);
     setSession(null);
@@ -348,7 +436,12 @@ export default function App() {
 
   const ready = Boolean(authConfig) && (!authConfig.enabled || Boolean(session));
   if (!authConfig) return <Splash>Connecting to CampusIQ… The server can take up to a minute to wake up.</Splash>;
-  if (!ready) return <SignIn error={authError} loginUrl={authConfig.login_url} />;
+  if (!ready) {
+    return (
+      <SignIn error={authError} config={authConfig} busy={signingIn}
+        onGoogleCredential={signInWithGoogle} onError={setAuthError} />
+    );
+  }
   return <Dashboard user={user} onSignOut={authConfig.enabled ? signOut : null} />;
 }
 
@@ -907,7 +1000,7 @@ function Dashboard({ user, onSignOut }) {
                         <h3>{user ? "Grades and attendance aren't shared" : "Your grades and attendance stay private"}</h3>
                         <p className="small">
                           {user
-                            ? "Channel i does not share CGPA, grades or attendance with other apps, so CampusIQ cannot show them. Check them on the institute's academic portal."
+                            ? "CampusIQ does not receive your CGPA, grades or attendance, so it cannot show them. Check them on the institute's academic portal."
                             : personalRecord?.message || "CampusIQ is shared by every student, so it does not store or show anyone's CGPA, grades, attendance or courses."}
                         </p>
                         <button className="btn btn-outline btn-sm" onClick={() => askAssistant("What is the attendance policy?")}>

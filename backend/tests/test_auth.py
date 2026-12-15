@@ -38,6 +38,7 @@ def enabled(monkeypatch):
     monkeypatch.setenv("FRONTEND_URL", "https://campusiq.example")
     monkeypatch.delenv("AUTH_ALLOWED_ROLES", raising=False)
     monkeypatch.delenv("AUTH_LOGIN_URL", raising=False)
+    monkeypatch.delenv("GOOGLE_OAUTH_CLIENT_ID", raising=False)
 
 
 @pytest.fixture
@@ -65,6 +66,7 @@ def test_routes_are_open_when_sign_in_is_not_configured(monkeypatch):
     monkeypatch.delenv("CHANNELI_CLIENT_ID", raising=False)
     monkeypatch.delenv("CHANNELI_CLIENT_SECRET", raising=False)
     monkeypatch.delenv("AUTH_LOGIN_URL", raising=False)
+    monkeypatch.delenv("GOOGLE_OAUTH_CLIENT_ID", raising=False)
     client = TestClient(app)
     assert client.get("/api/auth/config").json()["enabled"] is False
     assert client.get("/api/events").status_code == 200
@@ -194,11 +196,11 @@ def test_login_on_another_host_needs_only_the_shared_secret(monkeypatch):
     monkeypatch.setenv("AUTH_LOGIN_URL", "https://campusiq.example/api/auth/channeli/login")
     monkeypatch.setenv("SESSION_SECRET", "test-secret")
     client = TestClient(app)
-    assert client.get("/api/auth/config").json() == {
-        "enabled": True,
-        "provider": "channeli",
-        "login_url": "https://campusiq.example/api/auth/channeli/login",
-    }
+    config = client.get("/api/auth/config").json()
+    assert (config["enabled"], config["provider"], config["login_url"]) == (
+        True, "channeli", "https://campusiq.example/api/auth/channeli/login"
+    )
+    assert config["google_client_id"] is None
     assert client.get("/api/events").status_code == 401
     assert client.get("/api/auth/channeli/login", follow_redirects=False).status_code == 404
     token, _ = auth.issue_session({"sub": "1", "name": "A"})
