@@ -156,3 +156,30 @@ def test_expired_session_is_rejected(enabled):
     token = auth.jwt.encode(payload, "test-secret", algorithm=auth.SESSION_ALGORITHM)
     response = TestClient(app).get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 401
+
+
+def test_unreachable_channeli_sends_the_student_back_with_a_message(enabled, monkeypatch):
+    def boom(*args, **kwargs):
+        raise auth.httpx.ConnectError("connection refused")
+    monkeypatch.setattr(auth.httpx, "request", boom)
+    fragment = _login(TestClient(app))
+    assert "session" not in fragment
+    assert "could not reach Channel i" in fragment["auth_error"][0]
+
+
+def test_non_json_token_response_is_an_error_not_a_crash(enabled, monkeypatch):
+    monkeypatch.setattr(auth.httpx, "request", lambda *a, **k: auth.httpx.Response(200, text="<html>blocked</html>"))
+    fragment = _login(TestClient(app))
+    assert "session" not in fragment and "auth_error" in fragment
+
+
+def test_bad_client_secret_is_reported(enabled, monkeypatch):
+    monkeypatch.setattr(auth.httpx, "request", lambda *a, **k: auth.httpx.Response(401, json={"error": "invalid_client"}))
+    fragment = _login(TestClient(app))
+    assert "client ID or secret" in fragment["auth_error"][0]
+
+
+def test_unexpected_profile_shape_does_not_crash(enabled, channeli):
+    channeli["user"] = {"userId": 5, "person": "unexpected"}
+    fragment = _login(TestClient(app))
+    assert "session" not in fragment and "auth_error" in fragment
