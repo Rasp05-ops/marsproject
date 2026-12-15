@@ -113,20 +113,18 @@ MOCK_NOTICES = [
     },
 ]
 
-MOCK_COURSES = [
-    {"code": "DEMO-101", "name": "Sample Algorithms", "prof": "Demo Faculty", "attendance": 82, "grade": "A", "data_source": "mock"},
-    {"code": "DEMO-205", "name": "Sample Systems", "prof": "Demo Faculty", "attendance": 74, "grade": "B+", "data_source": "mock"},
-    {"code": "DEMO-310", "name": "Sample Data Science", "prof": "Demo Faculty", "attendance": 91, "grade": "A-", "data_source": "mock"},
-]
-
-MOCK_STUDENT_PROFILE = {
-    "name": "Demo Student",
-    "institute": "IIT Roorkee",
-    "program": "Sample programme",
-    "semester": "Autumn 2026-27",
-    "today": date.today().isoformat(),
-    "cgpa": 8.2,
-    "data_source": "mock",
+# CampusIQ serves many students, so it holds no individual student's record (name,
+# CGPA, courses, attendance, grades). Personal records belong in the institute's own
+# systems behind each student's sign-in; until such an integration exists the academics
+# record tools return this status instead of any data.
+PERSONAL_RECORD_STATUS = {
+    "status": "not_connected",
+    "data_source": "none",
+    "message": (
+        "Personal academic records (CGPA, grades, attendance, enrolled courses) are not shown in "
+        "CampusIQ. They differ for every student and are available only after signing in to the "
+        "institute's academic portal."
+    ),
 }
 
 EXAMS = [
@@ -135,11 +133,9 @@ EXAMS = [
     {"course_code": "REEXAM", "course": "Re-examination / second examination", "date": "2027-01-11", "time": "through 2027-01-13"},
 ]
 
+# Institute-level context for the dashboard header. Nothing in it identifies a student.
 PROFILE = {
-    "name": "IIT Roorkee",
     "institute": "IIT Roorkee",
-    "program": "Public institute calendar",
     "semester": "Autumn 2026-27",
     "today": date.today().isoformat(),
-    "cgpa": None,
 }

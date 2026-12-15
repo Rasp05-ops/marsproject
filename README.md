@@ -23,7 +23,7 @@ The project includes three evaluations (tool routing, document retrieval, answer
  library   cafeteria    events      academics     notices     handbook
  Koha OPAC  mock menus  official +  official      live IITR   BM25 retrieval over
  scrape                 demo dates  calendar +    scrape      official PDFs + notes,
-                                    mock record   (15 min     cited by title/page
+                                    (no personal  (15 min     cited by title/page
                                                   cache)
 ```
 
@@ -34,11 +34,11 @@ The project includes three evaluations (tool routing, document retrieval, answer
 | library | `search_books(query, status?)`, `stats()` | Live search of the MGCL Koha OPAC; labeled mock fallback when unreachable |
 | cafeteria | `get_menu(meal)`, `all_menus()` | MOCK DATA (no official mess menu is published) |
 | events | `list_upcoming_events(limit)`, `list_events(tag?, limit?)` | Official institute dates (calendar snapshot) plus labeled demo events |
-| academics | `calendar()`, `summary()`, `low_attendance(threshold)` | `calendar`: official Autumn 2026-27 dates. `summary`, `low_attendance`: MOCK student record |
+| academics | `calendar()`, `summary()`, `low_attendance(threshold)` | `calendar`: official Autumn 2026-27 dates. `summary`, `low_attendance`: return `not_connected`; no student record is stored |
 | notices | `list_notices(urgent?, limit)` | Live scrape of IITR General Notifications, 15-minute cache |
 | handbook | `search_documents(query, k)`, `list_documents()` | Retrieval over official PDFs (calendars, Senate notifications) and library notes |
 
-Official calendar dates and the mock student record are separate tools on purpose: when they were one tool, the answer evaluation could not tell a correct official-date answer from an unlabeled mock answer.
+CampusIQ is shared by many students, so it stores and shows no individual record (name, CGPA, courses, attendance, grades). The record tools stay registered so questions such as "what's my CGPA?" still route correctly, but they answer that personal records live in the institute's own portal behind each student's sign-in. `tests/test_no_student_data.py` checks that no endpoint or tool returns personal fields.
 
 ## Retrieval over official documents (handbook server)
 
@@ -215,5 +215,6 @@ Ports: orchestrator 8000, frontend 5173, MCP services 8001 (library) to 8006 (ha
 
 - Live at request time: IITR academic notices, MGCL OPAC search (the OPAC is not reachable from Render, so production search falls back to labeled mock records).
 - Official but static: the Autumn 2026-27 calendar dates and institute event dates; the ingested PDFs as of the last ingest.
-- MOCK DATA, always labeled: menus, sample books and library counts, demo events, notices fallback, the student record (CGPA, attendance, grades).
+- MOCK DATA, always labeled: menus, sample books and library counts, demo events, notices fallback.
+- Not stored or shown: any individual student's record (CGPA, attendance, grades, courses).
 - Student records, library accounts and reservations need authorized access from IMG and MGCL and are not connected (see `integration-inputs-template.md`).

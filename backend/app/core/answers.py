@@ -52,13 +52,13 @@ def answer_from_results(message: str, results: dict[str, Any]) -> str:
         if any(event.get("data_source") == "mock" for event in events):
             parts.append("MOCK DATA event examples are included and are not official campus events.")
 
-    if "academics.low_attendance" in results:
-        courses = results["academics.low_attendance"]
-        if courses:
-            detail = ", ".join(f"{course['name']} {course['attendance']}%" for course in courses)
-            parts.append(f"MOCK DATA: sample courses below the attendance threshold: {detail}. This is not a real student record.")
-        else:
-            parts.append("MOCK DATA: no sample courses are below the attendance threshold.")
+    record_key = next((key for key in ("academics.summary", "academics.low_attendance") if key in results), None)
+    if record_key:
+        record = results[record_key]
+        message = record.get("message") if isinstance(record, dict) else None
+        parts.append(message or "Personal academic records are not available in CampusIQ.")
+        if contains_any(text, ["attendance"]):
+            parts.append("For the attendance rules themselves, ask about the attendance policy.")
 
     if "academics.calendar" in results:
         calendar = results["academics.calendar"]
@@ -80,18 +80,6 @@ def answer_from_results(message: str, results: dict[str, Any]) -> str:
                 f"re-exams {calendar['re_exam'][0]} to {calendar['re_exam'][1]}. "
                 f"Source: {calendar['calendar_url']}"
             )
-
-    if "academics.summary" in results:
-        summary = results["academics.summary"]
-        if contains_any(text, ["attendance"]):
-            courses = summary["courses"]
-            detail = ", ".join(f"{course['name']} {course['attendance']}%" for course in courses)
-            parts.append(f"MOCK DATA: sample course attendance only: {detail}. This is not a real student record.")
-        elif contains_any(text, ["cgpa", "gpa"]):
-            parts.append(f"MOCK DATA: the sample CGPA is {summary['cgpa']}. This is not a real student record.")
-        else:
-            grades = ", ".join(f"{course['name']} {course['grade']}" for course in summary["courses"])
-            parts.append(f"MOCK DATA: sample CGPA {summary['cgpa']}; sample grades: {grades}. This is not a real student record.")
 
     if "handbook.search_documents" in results:
         hits = results["handbook.search_documents"] or []

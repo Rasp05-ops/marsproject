@@ -48,15 +48,6 @@ class Notice(BaseModel):
     data_source: Literal["live", "mock"]
 
 
-class Course(BaseModel):
-    code: str
-    name: str
-    prof: str
-    attendance: int
-    grade: str
-    data_source: Literal["mock"]
-
-
 class Exam(BaseModel):
     course_code: str
     course: str

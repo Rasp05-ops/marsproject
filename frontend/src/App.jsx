@@ -12,19 +12,12 @@ const NAV_ITEMS = [
   { id: "notices", icon: "ti-bell", label: "Notices" },
 ];
 
-const TAG_COLORS = {
-  Tech: { bg: "#1E3A5F", color: "#60A5FA" },
-  Fest: { bg: "#3B1F5A", color: "#C084FC" },
-  Cultural: { bg: "#1F3D2A", color: "#6EE7A0" },
-  Career: { bg: "#3D2A1A", color: "#FDBA74" },
-  Institute: { bg: "#1F3D2A", color: "#6EE7A0" },
-};
-
-const statusColors = {
-  available: { bg: "#0F3D28", color: "#4ADE80" },
-  borrowed: { bg: "#3D1A10", color: "#FB923C" },
-  reserved: { bg: "#1A2A3D", color: "#60A5FA" },
-  unknown: { bg: "#1E293B", color: "#94A3B8" },
+const PAGE_COPY = {
+  library: { title: "Library", lead: "Search the live MGCL catalogue by title or author." },
+  cafeteria: { title: "Cafeteria", lead: "Meals and timings for the day." },
+  events: { title: "Campus events", lead: "Institute dates from the published academic calendar." },
+  academics: { title: "Academics", lead: "Semester dates, exam windows and holidays for every student." },
+  notices: { title: "Notices", lead: "The latest institute notifications." },
 };
 
 const toolLabels = {
@@ -34,14 +27,15 @@ const toolLabels = {
   "cafeteria.all_menus": "Menu",
   "events.list_events": "Events",
   "events.list_upcoming_events": "Events",
-  "academics.summary": "Academic record (mock)",
+  "academics.summary": "Personal record (not connected)",
   "academics.calendar": "Academic calendar",
-  "academics.low_attendance": "Attendance",
+  "academics.low_attendance": "Personal record (not connected)",
   "notices.list_notices": "Notices",
   "handbook.search_documents": "Official documents",
   "handbook.list_documents": "Official documents",
 };
 
+const SUGGESTED_QUESTIONS = ["Today's menu?", "Attendance policy?", "Events this week", "Library timings?"];
 const HISTORY_TURNS = 8;
 
 function timeGreeting(date = new Date()) {
@@ -101,9 +95,14 @@ function formatDate(value, fallback = "") {
   return date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
+function dateParts(value) {
+  const [month = "", day = ""] = formatDate(value).split(" ");
+  return { month, day };
+}
+
 function formatExamWindow(exam) {
   const endDate = exam.time?.startsWith("through ") ? formatDate(exam.time.slice("through ".length)) : "";
-  return endDate ? `${formatDate(exam.date)}–${endDate}` : `${formatDate(exam.date)} at ${exam.time}`;
+  return endDate ? `${formatDate(exam.date)} – ${endDate}` : `${formatDate(exam.date)} at ${exam.time}`;
 }
 
 function localISODate(date = new Date()) {
@@ -113,29 +112,42 @@ function localISODate(date = new Date()) {
 }
 
 function formatFullDate(value) {
-  if (!value) return "Campus dashboard";
-  const date = new Date(`${value}T00:00:00`);
+  const date = value ? new Date(`${value}T00:00:00`) : new Date();
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleDateString("en-US", {
-    weekday: "long",
-    month: "long",
-    day: "numeric",
-    year: "numeric",
-  });
+  return date.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
 }
 
-function Panel({ children, style }) {
+function Icon({ name, className = "" }) {
+  return <i className={`ti ${name} ${className}`} aria-hidden="true" />;
+}
+
+function Card({ className = "", children, ...rest }) {
+  return <div className={`card ${className}`} {...rest}>{children}</div>;
+}
+
+function CardTitle({ children, action }) {
   return (
-    <div style={{ background: "#0D1424", border: "1px solid #1E293B", borderRadius: 12, ...style }}>
-      {children}
+    <div className="card-title">
+      <span>{children}</span>
+      {action}
     </div>
   );
 }
 
-function SectionTitle({ children }) {
+function MockTag({ children = "Mock data" }) {
+  return <span className="tag tag-mock">{children}</span>;
+}
+
+function Empty({ children }) {
+  return <p className="empty">{children}</p>;
+}
+
+function DateBadge({ value }) {
+  const { month, day } = dateParts(value);
   return (
-    <div style={{ fontSize: 13, fontWeight: 600, color: "#94A3B8", letterSpacing: 0.5, marginBottom: 14, textTransform: "uppercase" }}>
-      {children}
+    <div className="date-badge">
+      <strong>{day}</strong>
+      <span>{month}</span>
     </div>
   );
 }
@@ -147,7 +159,7 @@ export default function App() {
   const [provider, setProvider] = useState(localStorage.getItem("llm_provider") || "");
   const [llmStatus, setLlmStatus] = useState({ mode: "unknown", provider: "none" });
   const [messages, setMessages] = useState([
-    { role: "ai", text: "I can search the MGCL catalog, answer questions from official IIT Roorkee documents with citations, check institute dates, and find official notices. Any fallback demo results are labeled MOCK DATA." },
+    { role: "ai", text: "Hi! I can search the MGCL catalogue, answer questions from official IIT Roorkee documents with citations, check institute dates and find official notices. Anything built on sample data is labeled MOCK DATA." },
   ]);
   const [input, setInput] = useState("");
   const [typing, setTyping] = useState(false);
@@ -160,21 +172,20 @@ export default function App() {
   const [libraryError, setLibraryError] = useState("");
   const [dashboard, setDashboard] = useState(null);
   const [books, setBooks] = useState([]);
-  const [libraryStats, setLibraryStats] = useState({ available: null, borrowed: null, reserved: null });
   const [menus, setMenus] = useState({});
   const [timings, setTimings] = useState({});
   const [menuStatus, setMenuStatus] = useState({ status: "unavailable", message: "" });
   const [events, setEvents] = useState([]);
-  const [academics, setAcademics] = useState({ profile: {}, cgpa: null, average_attendance: null, courses: [], exams: [] });
+  const [academics, setAcademics] = useState({ exams: [] });
   const [notices, setNotices] = useState([]);
   const [assistantMetrics, setAssistantMetrics] = useState(null);
   const chatEnd = useRef(null);
+  const chatInput = useRef(null);
 
   async function loadCampusData() {
     setError("");
     const sources = [
       ["dashboard", "/api/dashboard"],
-      ["library stats", "/api/library/stats"],
       ["cafeteria", "/api/cafeteria/menu"],
       ["events", "/api/events"],
       ["academics", "/api/academics"],
@@ -190,7 +201,6 @@ export default function App() {
       }
       const data = result.value;
       if (source === "dashboard") setDashboard(data);
-      if (source === "library stats") setLibraryStats(data);
       if (source === "cafeteria") {
         setMenus(data.menus || {});
         setTimings(data.timings || {});
@@ -219,7 +229,11 @@ export default function App() {
 
   useEffect(() => {
     if (chatEnd.current) chatEnd.current.scrollIntoView({ behavior: "smooth" });
-  }, [messages, typing]);
+  }, [messages, typing, aiOpen]);
+
+  useEffect(() => {
+    if (aiOpen && chatInput.current) chatInput.current.focus();
+  }, [aiOpen]);
 
   useEffect(() => {
     let active = true;
@@ -252,22 +266,6 @@ export default function App() {
     };
   }, [libSearch]);
 
-  const profile = dashboard?.profile || academics.profile || {};
-  const stats = dashboard?.stats || {};
-  const courses = academics.courses || [];
-  const exams = academics.exams || [];
-  // Home shows only events that have not happened yet. Prefer the backend's
-  // already-filtered list; fall back to filtering the full list by date.
-  const upcomingEvents = useMemo(() => {
-    if (Array.isArray(dashboard?.upcoming_events)) return dashboard.upcoming_events;
-    const today = localISODate();
-    return events.filter((event) => event.date >= today);
-  }, [dashboard, events]);
-
-  // The catalogue already ran the search; filtering again on the exact phrase would
-  // hide valid matches such as "Learning machines" for "machine learning".
-  const filteredBooks = books;
-
   useEffect(() => {
     if (!showSettings) return undefined;
     let alive = true;
@@ -278,6 +276,36 @@ export default function App() {
       alive = false;
     };
   }, [showSettings]);
+
+  const profile = dashboard?.profile || {};
+  const exams = academics.exams || [];
+  const calendar = academics.public_calendar;
+  const personalRecord = academics.personal_record;
+
+  // Home shows only events that have not happened yet. Prefer the backend's
+  // already-filtered list; fall back to filtering the full list by date.
+  const upcomingEvents = useMemo(() => {
+    if (Array.isArray(dashboard?.upcoming_events)) return dashboard.upcoming_events;
+    const today = localISODate();
+    return events.filter((event) => event.date >= today);
+  }, [dashboard, events]);
+
+  const nextExam = useMemo(() => {
+    const today = localISODate();
+    return exams.find((exam) => {
+      const end = exam.time?.startsWith("through ") ? exam.time.slice("through ".length) : exam.date;
+      return end >= today;
+    });
+  }, [exams]);
+
+  // Per-search status counts: these describe the catalogue results, not anyone's account.
+  const bookCounts = useMemo(() => {
+    const counts = { available: 0, borrowed: 0, reserved: 0 };
+    books.forEach((book) => {
+      if (book.status in counts) counts[book.status] += 1;
+    });
+    return counts;
+  }, [books]);
 
   async function sendMsg(nextText = input) {
     if (typing || !nextText.trim()) return;
@@ -311,556 +339,488 @@ export default function App() {
     }
   }
 
-  const headerTitle = {
-    home: `${timeGreeting()}`,
-    library: "Library",
-    cafeteria: "Cafeteria Menu",
-    events: "Campus Events",
-    academics: "Academics",
-    notices: "Notices & Circulars",
-  }[active];
+  function askAssistant(question) {
+    setAiOpen(true);
+    if (question) sendMsg(question);
+  }
+
+  const lunch = menus.lunch || [];
+  const latestNotice = notices[0];
+  const assistantState = error ? { label: "Backend offline", tone: "bad" }
+    : llmStatus?.mode === "llm" ? { label: `LLM: ${llmStatus.provider}`, tone: "good" }
+    : { label: "Ready", tone: "warn" };
 
   return (
-    <div style={{ display: "flex", height: "100vh", background: "#0A0F1E", color: "#E2E8F0", fontFamily: "'Inter', sans-serif", overflow: "hidden" }}>
-      <aside style={{ width: 220, background: "#0D1424", borderRight: "1px solid #1E293B", display: "flex", flexDirection: "column", padding: "24px 0", flexShrink: 0 }}>
-        <div style={{ padding: "0 20px 28px" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <div style={{ width: 34, height: 34, borderRadius: 10, background: "linear-gradient(135deg, #3B82F6, #8B5CF6)", display: "flex", alignItems: "center", justifyContent: "center" }}>
-              <i className="ti ti-cpu" style={{ fontSize: 18, color: "#fff" }} aria-hidden="true" />
-            </div>
-            <div>
-              <div style={{ fontSize: 14, fontWeight: 600, color: "#F1F5F9", letterSpacing: 0.3 }}>CampusIQ</div>
-              <div style={{ fontSize: 11, color: "#64748B" }}>{profile.institute || "Campus"}</div>
-            </div>
-          </div>
-        </div>
+    <div className="backdrop">
+      <div className={`shell ${aiOpen ? "with-assistant" : ""}`}>
+        <header className="topbar">
+          <button className="brand" onClick={() => setActive("home")} aria-label="CampusIQ home">
+            <span className="brand-mark"><Icon name="ti-cpu" /></span>
+            <span className="brand-text">
+              <strong>CampusIQ</strong>
+              <small>{profile.institute || "Campus"}</small>
+            </span>
+          </button>
 
-        <nav style={{ flex: 1 }}>
-          {NAV_ITEMS.map((item) => (
-            <button key={item.id} onClick={() => setActive(item.id)}
-              style={{ display: "flex", alignItems: "center", gap: 12, width: "100%", padding: "10px 20px", border: "none", cursor: "pointer", background: active === item.id ? "#162033" : "transparent", borderLeft: active === item.id ? "3px solid #3B82F6" : "3px solid transparent", color: active === item.id ? "#60A5FA" : "#64748B", fontSize: 14 }}>
-              <i className={`ti ${item.icon}`} style={{ fontSize: 18 }} aria-hidden="true" />
-              {item.label}
-            </button>
-          ))}
-        </nav>
-
-        <div style={{ padding: "16px 20px", borderTop: "1px solid #1E293B" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <div style={{ width: 32, height: 32, borderRadius: "50%", background: "#1E3A5F", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13, fontWeight: 600, color: "#60A5FA" }}>{(profile.name || "A")[0]}</div>
-            <div>
-              <div style={{ fontSize: 13, color: "#CBD5E1" }}>{profile.name || "Student"}</div>
-              <div style={{ fontSize: 11, color: "#64748B" }}>{profile.program || "Program"} - {profile.semester || "Semester"}</div>
-            </div>
-          </div>
-        </div>
-      </aside>
-
-      <main style={{ flex: 1, overflow: "auto", padding: "28px 32px" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 28 }}>
-          <div>
-            <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, color: "#F1F5F9" }}>{headerTitle}</h1>
-            <p style={{ margin: "4px 0 0", fontSize: 13, color: "#64748B" }}>{formatFullDate(profile.today)}</p>
-          </div>
-          <div style={{ display: "flex", gap: 10 }}>
-            <button onClick={() => loadCampusData().catch((err) => setError(err.message))}
-              style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 12px", borderRadius: 10, border: "1px solid #1E293B", background: "#0A0F1E", color: "#94A3B8", fontSize: 13, cursor: "pointer" }}>
-              <i className="ti ti-refresh" style={{ fontSize: 16 }} aria-hidden="true" />
-              Refresh
-            </button>
-            <button onClick={() => setAiOpen((open) => !open)}
-              style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 16px", borderRadius: 10, border: "1px solid #3B82F6", background: aiOpen ? "#1E3A5F" : "#0A0F1E", color: "#60A5FA", fontSize: 13, cursor: "pointer" }}>
-              <i className="ti ti-sparkles" style={{ fontSize: 16 }} aria-hidden="true" />
-              AI Assistant
-            </button>
-            <button onClick={() => setShowSettings((s) => !s)}
-              title="LLM settings"
-              style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 10px", borderRadius: 10, border: "1px solid #1E293B", background: showSettings ? "#111827" : "#0A0F1E", color: "#94A3B8", fontSize: 13, cursor: "pointer" }}>
-              <i className="ti ti-settings" style={{ fontSize: 16 }} aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-
-        {showSettings && (
-          <Panel style={{ padding: 12, marginBottom: 12 }}>
-            <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}>
-              <label style={{ fontSize: 12, color: "#94A3B8", minWidth: 80 }}>Provider</label>
-              <select value={provider} onChange={(e) => setProvider(e.target.value)} style={{ flex: 1, padding: 8, borderRadius: 8, background: "#0D1424", border: "1px solid #1E293B", color: "#E2E8F0" }}>
-                <option value="">Auto (prefer Google)</option>
-                <option value="google">Google (Gemini)</option>
-                <option value="openai">OpenAI</option>
-              </select>
-            </div>
-            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
-              <button onClick={() => { setProvider(""); localStorage.removeItem("llm_provider"); }}
-                style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid #1E293B", background: "transparent", color: "#64748B" }}>Clear</button>
-              <button onClick={() => { localStorage.setItem("llm_provider", provider); setShowSettings(false); }}
-                style={{ padding: "8px 10px", borderRadius: 8, border: "none", background: "#3B82F6", color: "#fff" }}>Save</button>
-            </div>
-            {assistantMetrics && assistantMetrics.requests > 0 && (
-              <div style={{ marginTop: 12, paddingTop: 10, borderTop: "1px solid #1E293B", fontSize: 11, color: "#94A3B8", lineHeight: 1.6 }}>
-                <div style={{ color: "#CBD5E1", fontWeight: 600, marginBottom: 4 }}>Assistant metrics (last {assistantMetrics.requests} requests)</div>
-                <div>Latency p50 {Math.round(assistantMetrics.latency_ms?.p50 ?? 0)} ms · p95 {Math.round(assistantMetrics.latency_ms?.p95 ?? 0)} ms</div>
-                <div>Routing: {Object.entries(assistantMetrics.routing || {}).map(([key, count]) => `${key} ${count}`).join(" · ")}</div>
-                <div>LLM error rate {Math.round((assistantMetrics.llm_error_rate ?? 0) * 100)}% · tool error rate {Math.round((assistantMetrics.tool_error_rate ?? 0) * 100)}%</div>
-                {assistantMetrics.avg_tokens_per_llm_request?.input != null && (
-                  <div>Avg tokens per LLM request: {assistantMetrics.avg_tokens_per_llm_request.input} in · {assistantMetrics.avg_tokens_per_llm_request.output} out</div>
-                )}
-              </div>
-            )}
-          </Panel>
-        )}
-
-        {loading && <Panel style={{ padding: 18, color: "#94A3B8" }}>Loading campus data from backend...</Panel>}
-        {error && <Panel style={{ padding: 18, borderColor: "#7F1D1D", color: "#FCA5A5" }}>Backend error: {error}. Make sure FastAPI is running on {API_BASE}.</Panel>}
-        {!error && sourceErrors.length > 0 && (
-          <Panel style={{ padding: 14, marginBottom: 16, borderColor: "#713F12", color: "#FCD34D", fontSize: 12 }}>
-            Some sources could not be reached. Other campus information remains available.
-            {sourceErrors.map((message) => <div key={message} style={{ marginTop: 5 }}>{message}</div>)}
-          </Panel>
-        )}
-        {!loading && (
-          <Panel style={{ padding: 10, marginBottom: 14, borderColor: "#713F12", color: "#FCD34D", fontSize: 11 }}>
-            MOCK DATA is explicitly labeled wherever sample data fills an unavailable source. It is simulated, not current IIT Roorkee information.
-          </Panel>
-        )}
-
-        {!loading && active === "home" && (
-          <div>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 12, marginBottom: 28 }}>
-              {[
-                { label: "Books Borrowed", value: stats.books_borrowed ?? "—", icon: "ti-books", color: "#3B82F6" },
-                { label: "Events This Week", value: stats.events_this_week ?? upcomingEvents.length, icon: "ti-calendar-event", color: "#8B5CF6" },
-                { label: "Avg Attendance", value: stats.average_attendance ?? "—", icon: "ti-chart-bar", color: "#10B981" },
-                { label: "Pending Notices", value: stats.pending_notices ?? "—", icon: "ti-bell", color: "#F59E0B" },
-              ].map((card) => (
-                <Panel key={card.label} style={{ padding: "16px 18px" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-                    <span style={{ fontSize: 12, color: "#64748B" }}>{card.label}</span>
-                    <i className={`ti ${card.icon}`} style={{ fontSize: 18, color: card.color }} aria-hidden="true" />
-                  </div>
-                  <div style={{ fontSize: 26, fontWeight: 600, color: "#F1F5F9" }}>{card.value}</div>
-                  {stats.data_source === "mock" && <div style={{ marginTop: 4, fontSize: 9, color: "#FCD34D" }}>MOCK DATA</div>}
-                </Panel>
-              ))}
-            </div>
-
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20 }}>
-              <Panel style={{ padding: "18px 20px" }}>
-                <SectionTitle>Published Institute Dates</SectionTitle>
-                {upcomingEvents.length === 0 && (
-                  <div style={{ fontSize: 12, color: "#64748B", marginBottom: 14 }}>No upcoming events.</div>
-                )}
-                {upcomingEvents.slice(0, 3).map((event) => (
-                  <div key={event.id} style={{ display: "flex", gap: 12, marginBottom: 14 }}>
-                    <div style={{ width: 42, height: 42, borderRadius: 8, background: "#131929", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                      <span style={{ fontSize: 14, fontWeight: 700, color: "#60A5FA" }}>{formatDate(event.date).split(" ")[1]}</span>
-                      <span style={{ fontSize: 10, color: "#64748B" }}>{formatDate(event.date).split(" ")[0]}</span>
-                    </div>
-                    <div>
-                      <div style={{ fontSize: 13, color: "#E2E8F0", fontWeight: 500 }}>{event.name}</div>
-                      <div style={{ fontSize: 12, color: "#64748B" }}>{event.time} - {event.venue}</div>
-                      {event.data_source === "mock" && <div style={{ fontSize: 9, color: "#FCD34D" }}>MOCK DATA</div>}
-                    </div>
-                  </div>
-                ))}
-                <button onClick={() => setActive("events")} style={{ fontSize: 12, color: "#3B82F6", background: "none", border: "none", cursor: "pointer", padding: 0 }}>View calendar dates</button>
-              </Panel>
-
-              <Panel style={{ padding: "18px 20px" }}>
-                <SectionTitle>Today's Lunch</SectionTitle>
-                {(menus.lunch || []).map((item) => (
-                  <div key={item} style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
-                    <div style={{ width: 6, height: 6, borderRadius: "50%", background: "#10B981", flexShrink: 0 }} />
-                    <span style={{ fontSize: 13, color: "#CBD5E1" }}>{item}</span>
-                  </div>
-                ))}
-                {!(menus.lunch || []).length && (
-                  <div style={{ fontSize: 12, color: "#64748B" }}>
-                    {menuStatus.message || "No official public menu is available."}
-                  </div>
-                )}
-                {menuStatus.status === "mock" && (
-                  <div style={{ marginTop: 8, fontSize: 10, color: "#FCD34D" }}>MOCK DATA - sample menu only</div>
-                )}
-                <button onClick={() => setActive("cafeteria")} style={{ fontSize: 12, color: "#3B82F6", background: "none", border: "none", cursor: "pointer", padding: "8px 0 0" }}>Full menu</button>
-              </Panel>
-
-              <Panel style={{ padding: "18px 20px" }}>
-                <SectionTitle>Attendance</SectionTitle>
-                {courses.map((course) => (
-                  <div key={course.code} style={{ marginBottom: 10 }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
-                      <span style={{ fontSize: 12, color: "#CBD5E1" }}>{course.name}</span>
-                      <span style={{ fontSize: 12, color: course.attendance < 75 ? "#F87171" : "#4ADE80" }}>{course.attendance}%</span>
-                    </div>
-                    <div style={{ height: 4, background: "#1E293B", borderRadius: 4 }}>
-                      <div style={{ height: 4, borderRadius: 4, width: `${course.attendance}%`, background: course.attendance < 75 ? "#EF4444" : course.attendance >= 85 ? "#10B981" : "#3B82F6" }} />
-                    </div>
-                  </div>
-                ))}
-                {!courses.length && (
-                  <div style={{ fontSize: 12, color: "#64748B" }}>
-                    Student attendance requires an authorized student-system integration.
-                  </div>
-                )}
-                {!!courses.length && <div style={{ fontSize: 10, color: "#FCD34D" }}>MOCK DATA - sample attendance only</div>}
-              </Panel>
-
-              <Panel style={{ padding: "18px 20px" }}>
-                <SectionTitle>Recent Notices</SectionTitle>
-                {notices.slice(0, 4).map((notice) => (
-                  <div key={notice.id} style={{ display: "flex", gap: 10, marginBottom: 12, alignItems: "flex-start" }}>
-                    <span style={{ fontSize: 10, background: notice.data_source === "mock" ? "#713F12" : notice.urgent ? "#3D1A10" : "#131929", color: notice.data_source === "mock" ? "#FCD34D" : notice.urgent ? "#FB923C" : "#64748B", padding: "2px 7px", borderRadius: 4, marginTop: 1, flexShrink: 0 }}>{notice.data_source === "mock" ? "MOCK" : notice.urgent ? "URGENT" : "INFO"}</span>
-                    <div>
-                      <div style={{ fontSize: 12, color: "#E2E8F0" }}>{notice.title}</div>
-                      <div style={{ fontSize: 11, color: "#64748B" }}>{notice.from}</div>
-                    </div>
-                  </div>
-                ))}
-                {!notices.length && (
-                  <div style={{ fontSize: 12, color: "#64748B" }}>Official notices have not loaded.</div>
-                )}
-              </Panel>
-            </div>
-          </div>
-        )}
-
-        {!loading && active === "library" && (
-          <div>
-            <div style={{ display: "flex", gap: 12, marginBottom: 20 }}>
-              {[
-                { label: "Available", count: libraryStats.available, color: "#4ADE80" },
-                { label: "Borrowed by You", count: libraryStats.borrowed, color: "#FB923C" },
-                { label: "Reserved", count: libraryStats.reserved, color: "#60A5FA" },
-              ].map((item) => (
-                <Panel key={item.label} style={{ padding: "12px 18px", flex: 1 }}>
-                  <div style={{ fontSize: 22, fontWeight: 700, color: item.color }}>{item.count ?? "—"}</div>
-                  <div style={{ fontSize: 12, color: "#64748B" }}>
-                    {item.label}{item.label !== "Available" ? " · account login required" : " · per search"}
-                  </div>
-                </Panel>
-              ))}
-            </div>
-            <div style={{ position: "relative", marginBottom: 20 }}>
-              <i className="ti ti-search" style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", color: "#64748B", fontSize: 16 }} aria-hidden="true" />
-              <input value={libSearch} onChange={(event) => setLibSearch(event.target.value)} placeholder="Search by title or author..."
-                style={{ width: "100%", padding: "10px 12px 10px 38px", background: "#0D1424", border: "1px solid #1E293B", borderRadius: 8, color: "#E2E8F0", fontSize: 13, outline: "none" }} />
-            </div>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, marginBottom: 16, fontSize: 12 }}>
-              <span style={{ color: libraryError ? "#FCA5A5" : "#64748B" }}>
-                {libraryError || (libraryLoading ? "Searching the live MGCL catalog..." : libraryStats.data_source === "mock" ? "MOCK DATA: sample circulation counts; account statistics are private." : "Availability reflects public OPAC results; account circulation data is private.")}
-              </span>
-              <a href={`${MGCL_OPAC_SEARCH}?q=${encodeURIComponent(libSearch.trim())}`} target="_blank" rel="noreferrer"
-                style={{ color: "#60A5FA", whiteSpace: "nowrap" }}>Open MGCL OPAC</a>
-            </div>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))", gap: 14 }}>
-              {filteredBooks.map((book) => {
-                const colors = statusColors[book.status] || statusColors.unknown;
-                return (
-                  <Panel key={book.id} style={{ padding: "16px 18px" }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
-                      <div>
-                        <div style={{ fontSize: 14, fontWeight: 500, color: "#F1F5F9", marginBottom: 4 }}>{book.title}</div>
-                        <div style={{ fontSize: 12, color: "#64748B" }}>{book.author}</div>
-                      </div>
-                      <span style={{ fontSize: 11, padding: "3px 9px", borderRadius: 6, background: colors.bg, color: colors.color, flexShrink: 0, whiteSpace: "nowrap" }}>{book.status}</span>
-                    </div>
-                    {book.data_source === "mock" && <div style={{ marginTop: 8, fontSize: 10, color: "#FCD34D" }}>MOCK DATA</div>}
-                    {book.due && <div style={{ fontSize: 11, color: "#F87171", marginTop: 10 }}>Due: {formatDate(book.due, book.due)}</div>}
-                      {book.availability && <div style={{ fontSize: 11, color: "#64748B", marginTop: 10 }}>{book.availability}</div>}
-                      {book.url && <a href={book.url} target="_blank" rel="noreferrer" style={{ display: "inline-block", marginTop: 10, color: "#60A5FA", fontSize: 12 }}>View record at MGCL</a>}
-                  </Panel>
-                );
-              })}
-            </div>
-            {!libraryLoading && !libraryError && !filteredBooks.length && (
-                <Panel style={{ padding: 18, marginTop: 14, color: "#94A3B8", fontSize: 13 }}>
-                  {libSearch.trim()
-                    ? "No matching records have been returned from the MGCL OPAC."
-                    : "Search by title or author to query the live MGCL catalog."}
-                </Panel>
-            )}
-          </div>
-        )}
-
-        {!loading && active === "cafeteria" && (
-          <div>
-            {menuStatus.status !== "available" && (
-              <Panel style={{ padding: 18, marginBottom: 18, color: "#CBD5E1", fontSize: 13 }}>
-                {menuStatus.message || "No official public mess menu is currently available."}
-                {menuStatus.source_url && (
-                  <div style={{ marginTop: 10 }}>
-                    <a href={menuStatus.source_url} target="_blank" rel="noreferrer" style={{ color: "#60A5FA" }}>
-                      View the example bhawan information page (no menu published)
-                    </a>
-                  </div>
-                )}
-              </Panel>
-            )}
-            <div style={{ display: "flex", gap: 8, marginBottom: 24, flexWrap: "wrap" }}>
-              {Object.keys(menus).map((tab) => (
-                <button key={tab} onClick={() => setMenuTab(tab)}
-                  style={{ padding: "8px 18px", borderRadius: 8, border: "1px solid", borderColor: menuTab === tab ? "#3B82F6" : "#1E293B", background: menuTab === tab ? "#1E3A5F" : "transparent", color: menuTab === tab ? "#60A5FA" : "#64748B", fontSize: 13, cursor: "pointer", textTransform: "capitalize" }}>
-                  {tab}
-                </button>
-              ))}
-            </div>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: 14 }}>
-              {(menus[menuTab] || []).map((item, index) => (
-                <Panel key={item} style={{ padding: "18px 20px", display: "flex", alignItems: "center", gap: 14 }}>
-                  <div style={{ width: 40, height: 40, borderRadius: 10, background: "#131929", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                    <i className="ti ti-bowl" style={{ fontSize: 20, color: "#F59E0B" }} aria-hidden="true" />
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 14, fontWeight: 500, color: "#E2E8F0" }}>{item}</div>
-                    <div style={{ fontSize: 11, color: "#64748B" }}>Item {index + 1}</div>
-                  </div>
-                </Panel>
-              ))}
-            </div>
-            <Panel style={{ marginTop: 24, padding: "16px 20px" }}>
-              <SectionTitle>Timings</SectionTitle>
-              {Object.entries(timings).map(([meal, time]) => (
-                <div key={meal} style={{ display: "flex", justifyContent: "space-between", padding: "8px 0", borderBottom: "1px solid #131929" }}>
-                  <span style={{ fontSize: 13, color: "#CBD5E1", textTransform: "capitalize" }}>{meal}</span>
-                  <span style={{ fontSize: 13, color: "#64748B" }}>{time}</span>
-                </div>
-              ))}
-            </Panel>
-          </div>
-        )}
-
-        {!loading && active === "events" && (
-          <div>
-            <Panel style={{ padding: 14, marginBottom: 16, color: "#94A3B8", fontSize: 12 }}>
-              Institute dates below are a static snapshot from the official Autumn 2026-27 calendar; a consolidated live events feed was not found.
-            </Panel>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))", gap: 16 }}>
-              {events.map((event) => {
-              const tag = TAG_COLORS[event.tag] || TAG_COLORS.Tech;
-              return (
-                <Panel key={event.id} style={{ padding: "18px 20px" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 12 }}>
-                    <span style={{ fontSize: 11, padding: "3px 9px", borderRadius: 5, background: tag.bg, color: tag.color }}>{event.tag}</span>
-                    <span style={{ fontSize: 12, color: "#64748B" }}>{formatDate(event.date)}</span>
-                  </div>
-                  {event.data_source === "mock" && <div style={{ marginBottom: 8, fontSize: 10, color: "#FCD34D" }}>MOCK DATA - demo event</div>}
-                  {event.data_source === "official_static" && <div style={{ marginBottom: 8, fontSize: 10, color: "#6EE7A0" }}>OFFICIAL CALENDAR SNAPSHOT</div>}
-                  <div style={{ fontSize: 15, fontWeight: 600, color: "#F1F5F9", marginBottom: 6 }}>
-                    {event.url ? <a href={event.url} target="_blank" rel="noreferrer" style={{ color: "inherit" }}>{event.name}</a> : event.name}
-                  </div>
-                  <div style={{ fontSize: 12, color: "#64748B", marginBottom: 4 }}>by {event.org}</div>
-                  <div style={{ display: "flex", gap: 16, marginTop: 12 }}>
-                    <span style={{ fontSize: 12, color: "#94A3B8", display: "flex", alignItems: "center", gap: 4 }}><i className="ti ti-clock" style={{ fontSize: 14 }} aria-hidden="true" />{event.time}</span>
-                    <span style={{ fontSize: 12, color: "#94A3B8", display: "flex", alignItems: "center", gap: 4 }}><i className="ti ti-map-pin" style={{ fontSize: 14 }} aria-hidden="true" />{event.venue}</span>
-                  </div>
-                </Panel>
-              );
-              })}
-            </div>
-          </div>
-        )}
-
-        {!loading && active === "academics" && (
-          <div>
-            {academics.student_data_source === "mock" && (
-              <Panel style={{ padding: 14, marginBottom: 16, borderColor: "#713F12", color: "#FCD34D", fontSize: 12 }}>
-                {academics.student_data_message || "MOCK DATA: student-specific academic values are examples only, not real student records."}
-              </Panel>
-            )}
-            <Panel style={{ overflow: "hidden", marginBottom: 20 }}>
-              <div style={{ padding: "16px 20px", borderBottom: "1px solid #1E293B" }}>
-                <SectionTitle>Current Semester Courses</SectionTitle>
-              </div>
-              <table style={{ width: "100%", borderCollapse: "collapse" }}>
-                <thead>
-                  <tr style={{ background: "#0A0F1E" }}>
-                    {["Code", "Course", "Professor", "Attendance", "Grade"].map((heading) => (
-                      <th key={heading} style={{ padding: "10px 20px", textAlign: "left", fontSize: 11, color: "#64748B", fontWeight: 500, letterSpacing: 0.5, textTransform: "uppercase" }}>{heading}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {courses.map((course) => (
-                    <tr key={course.code} style={{ borderTop: "1px solid #131929" }}>
-                      <td style={{ padding: "14px 20px", fontSize: 12, color: "#60A5FA", fontFamily: "monospace" }}>{course.code}</td>
-                      <td style={{ padding: "14px 20px", fontSize: 13, color: "#E2E8F0", fontWeight: 500 }}>{course.name}</td>
-                      <td style={{ padding: "14px 20px", fontSize: 12, color: "#64748B" }}>{course.prof}</td>
-                      <td style={{ padding: "14px 20px" }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                          <div style={{ flex: 1, height: 6, background: "#1E293B", borderRadius: 4 }}>
-                            <div style={{ height: 6, borderRadius: 4, width: `${course.attendance}%`, background: course.attendance < 75 ? "#EF4444" : course.attendance >= 85 ? "#10B981" : "#3B82F6" }} />
-                          </div>
-                          <span style={{ fontSize: 12, color: course.attendance < 75 ? "#F87171" : "#94A3B8", minWidth: 32 }}>{course.attendance}%</span>
-                        </div>
-                      </td>
-                      <td style={{ padding: "14px 20px" }}>
-                        <span style={{ fontSize: 12, padding: "3px 10px", borderRadius: 5, background: course.grade.startsWith("A") ? "#0F3D28" : "#1E293B", color: course.grade.startsWith("A") ? "#4ADE80" : "#94A3B8" }}>{course.grade}</span>
-                      </td>
-                    </tr>
-                  ))}
-                  {!courses.length && (
-                    <tr>
-                      <td colSpan="5" style={{ padding: 18, color: "#64748B", fontSize: 13 }}>
-                        Student-specific courses are not available without an authorized academic-system integration.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </Panel>
-            {academics.public_calendar && (
-              <Panel style={{ padding: "16px 20px", marginBottom: 20 }}>
-                <SectionTitle>Public Academic Calendar · {academics.public_calendar.semester}</SectionTitle>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 12, fontSize: 12, color: "#CBD5E1" }}>
-                  <div>Classes begin: {formatDate(academics.public_calendar.classes_begin)}</div>
-                  <div>First-year classes begin: {formatDate(academics.public_calendar.first_year_classes_begin)}</div>
-                  <div>Last teaching day: {formatDate(academics.public_calendar.last_teaching_day)}</div>
-                  <div>Foundation Day: {formatDate(academics.public_calendar.foundation_day)}</div>
-                </div>
-                <div style={{ marginTop: 14, fontSize: 12, color: "#94A3B8" }}>
-                  Holidays: {(academics.public_calendar.holidays || []).map((holiday) => `${holiday.name} (${formatDate(holiday.date)})`).join(" · ")}
-                </div>
-                <a href={academics.public_calendar.calendar_url} target="_blank" rel="noreferrer" style={{ display: "inline-block", marginTop: 12, color: "#60A5FA", fontSize: 12 }}>
-                  Official calendar PDF
-                </a>
-              </Panel>
-            )}
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
-              <Panel style={{ padding: "16px 20px" }}>
-                <SectionTitle>CGPA Summary</SectionTitle>
-                <div style={{ fontSize: 36, fontWeight: 700, color: "#F1F5F9" }}>{academics.cgpa ?? "Not connected"}</div>
-                <div style={{ fontSize: 12, color: "#64748B" }}>{academics.student_data_source === "mock" ? "MOCK DATA - not a real CGPA" : "out of 10"}</div>
-              </Panel>
-              <Panel style={{ padding: "16px 20px" }}>
-                <SectionTitle>Exam Schedule</SectionTitle>
-                {exams.map((exam) => (
-                  <div key={`${exam.course_code}-${exam.date}`} style={{ fontSize: 12, color: "#CBD5E1", marginBottom: 7 }}>
-                    <span style={{ color: "#60A5FA" }}>{exam.course_code}</span> {exam.course}: {formatExamWindow(exam)}
-                  </div>
-                ))}
-              </Panel>
-            </div>
-          </div>
-        )}
-
-        {!loading && active === "notices" && (
-          <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-            {notices.map((notice) => (
-              <Panel key={notice.id} style={{ borderColor: notice.urgent ? "#3D1A10" : "#1E293B", borderLeft: `4px solid ${notice.urgent ? "#F97316" : "#1E293B"}`, padding: "16px 20px" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 14 }}>
-                  <div>
-                    <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
-                      {notice.urgent && <span style={{ fontSize: 10, background: "#3D1A10", color: "#FB923C", padding: "2px 8px", borderRadius: 4 }}>URGENT</span>}
-                      {notice.data_source === "mock" && <span style={{ fontSize: 10, background: "#713F12", color: "#FCD34D", padding: "2px 8px", borderRadius: 4 }}>MOCK DATA</span>}
-                      {notice.url
-                        ? <a href={notice.url} target="_blank" rel="noreferrer" style={{ fontSize: 14, fontWeight: 500, color: "#F1F5F9" }}>{notice.title}</a>
-                        : <span style={{ fontSize: 14, fontWeight: 500, color: "#F1F5F9" }}>{notice.title}</span>}
-                    </div>
-                    <div style={{ fontSize: 12, color: "#64748B" }}>Issued by: {notice.from}</div>
-                  </div>
-                  <span style={{ fontSize: 12, color: "#64748B", flexShrink: 0 }}>{formatDate(notice.date)}</span>
-                </div>
-              </Panel>
-            ))}
-            {!notices.length && (
-              <Panel style={{ padding: 18, color: "#94A3B8", fontSize: 13 }}>
-                No official notices are currently available. If this persists, check the source warning above.
-              </Panel>
-            )}
-          </div>
-        )}
-      </main>
-
-      {aiOpen && (
-        <aside style={{ width: 360, background: "#0D1424", borderLeft: "1px solid #1E293B", display: "flex", flexDirection: "column", flexShrink: 0 }}>
-          <div style={{ padding: "18px 20px", borderBottom: "1px solid #1E293B", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <div style={{ width: 30, height: 30, borderRadius: "50%", background: "#1E3A5F", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                <i className="ti ti-sparkles" style={{ fontSize: 15, color: "#60A5FA" }} aria-hidden="true" />
-              </div>
-              <div>
-                <div style={{ fontSize: 13, fontWeight: 600, color: "#F1F5F9" }}>Campus AI</div>
-                <div
-                  title={llmStatus?.reason || llmStatus?.last_error || ""}
-                  style={{ fontSize: 10, color: error ? "#F87171" : llmStatus?.mode === "llm" ? "#22C55E" : "#F59E0B" }}
-                >
-                  {error ? "Backend offline" : llmStatus?.mode === "llm" ? `LLM: ${llmStatus.provider}` : "LLM fallback"}
-                </div>
-              </div>
-            </div>
-            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-              <button onClick={() => setAiOpen(false)} style={{ background: "none", border: "none", color: "#64748B", cursor: "pointer", padding: 4 }}>
-                <i className="ti ti-x" style={{ fontSize: 18 }} aria-hidden="true" />
+          <nav className="nav" aria-label="Sections">
+            {NAV_ITEMS.map((item) => (
+              <button key={item.id} className={`nav-link ${active === item.id ? "active" : ""}`} onClick={() => setActive(item.id)}
+                aria-current={active === item.id ? "page" : undefined}>
+                <Icon name={item.icon} className="nav-icon" />
+                <span>{item.label}</span>
               </button>
-            </div>
-          </div>
+            ))}
+          </nav>
 
-          <div style={{ flex: 1, overflowY: "auto", padding: "16px 16px 8px" }}>
-            {messages.map((msg, index) => (
-              <div key={`${msg.role}-${index}`} style={{ display: "flex", justifyContent: msg.role === "user" ? "flex-end" : "flex-start", marginBottom: 12 }}>
-                <div style={{ maxWidth: "88%", whiteSpace: "pre-wrap", padding: "9px 13px", borderRadius: msg.role === "user" ? "12px 12px 2px 12px" : "12px 12px 12px 2px", background: msg.role === "user" ? "#1E3A5F" : "#131929", color: msg.role === "user" ? "#93C5FD" : "#CBD5E1", fontSize: 13, lineHeight: 1.5 }}>
-                  {msg.text}
-                  {msg.role === "ai" && msg.citations?.length > 0 && (
-                    <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 3, fontSize: 11, lineHeight: 1.35 }}>
-                      {msg.citations.map((hit) => (
-                        hit.url
-                          ? <a key={`${hit.title}-${hit.page}`} href={hit.url} target="_blank" rel="noreferrer" style={{ color: "#60A5FA" }}>{hit.title}{hit.page ? `, p. ${hit.page}` : ""}</a>
-                          : <span key={`${hit.title}-${hit.page}`} style={{ color: "#94A3B8" }}>{hit.title}</span>
+          <div className="top-actions">
+            <button className="icon-btn" title="Refresh campus data" aria-label="Refresh campus data"
+              onClick={() => loadCampusData().catch((err) => setError(err.message))}>
+              <Icon name="ti-refresh" />
+            </button>
+            <button className={`icon-btn ${showSettings ? "on" : ""}`} title="Assistant settings" aria-label="Assistant settings"
+              onClick={() => setShowSettings((value) => !value)}>
+              <Icon name="ti-adjustments-horizontal" />
+            </button>
+            <button className={`icon-btn accent ${aiOpen ? "on" : ""}`} title="AI assistant" aria-label="Open AI assistant"
+              onClick={() => setAiOpen((open) => !open)}>
+              <Icon name="ti-sparkles" />
+            </button>
+          </div>
+        </header>
+
+        <div className="body">
+          <main className="content">
+            {showSettings && (
+              <Card className="settings">
+                <CardTitle>Assistant settings</CardTitle>
+                <div className="settings-row">
+                  <label htmlFor="provider">Provider</label>
+                  <select id="provider" value={provider} onChange={(event) => setProvider(event.target.value)}>
+                    <option value="">Auto (prefer Google)</option>
+                    <option value="google">Google (Gemini)</option>
+                    <option value="openai">OpenAI</option>
+                  </select>
+                  <button className="btn btn-ghost btn-sm" onClick={() => { setProvider(""); localStorage.removeItem("llm_provider"); }}>Clear</button>
+                  <button className="btn btn-primary btn-sm" onClick={() => { localStorage.setItem("llm_provider", provider); setShowSettings(false); }}>Save</button>
+                </div>
+                {assistantMetrics && assistantMetrics.requests > 0 && (
+                  <div className="metrics">
+                    <strong>Assistant metrics (last {assistantMetrics.requests} requests)</strong>
+                    <div>Latency p50 {Math.round(assistantMetrics.latency_ms?.p50 ?? 0)} ms · p95 {Math.round(assistantMetrics.latency_ms?.p95 ?? 0)} ms</div>
+                    <div>Routing: {Object.entries(assistantMetrics.routing || {}).map(([key, count]) => `${key} ${count}`).join(" · ")}</div>
+                    <div>LLM error rate {Math.round((assistantMetrics.llm_error_rate ?? 0) * 100)}% · tool error rate {Math.round((assistantMetrics.tool_error_rate ?? 0) * 100)}%</div>
+                    {assistantMetrics.avg_tokens_per_llm_request?.input != null && (
+                      <div>Avg tokens per LLM request: {assistantMetrics.avg_tokens_per_llm_request.input} in · {assistantMetrics.avg_tokens_per_llm_request.output} out</div>
+                    )}
+                  </div>
+                )}
+              </Card>
+            )}
+
+            {error && (
+              <div className="banner banner-bad">
+                <Icon name="ti-plug-connected-x" /> Backend error: {error}. Make sure FastAPI is running on {API_BASE}.
+              </div>
+            )}
+            {!error && sourceErrors.length > 0 && (
+              <div className="banner banner-warn">
+                <Icon name="ti-alert-triangle" />
+                <div>
+                  Some sources could not be reached. Other campus information remains available.
+                  {sourceErrors.map((message) => <div key={message} className="banner-detail">{message}</div>)}
+                </div>
+              </div>
+            )}
+
+            {active === "home" && (
+              <>
+                <section className="hero">
+                  <div className="hero-copy">
+                    <p className="eyebrow">{formatFullDate(profile.today)}</p>
+                    <h1>
+                      <span className="gradient-text">{timeGreeting()}.</span><br />
+                      Your campus, in one place.
+                    </h1>
+                    <p className="lead">
+                      Library search, mess menus, institute dates and official notices for every student,
+                      with an AI assistant that answers from official documents and cites them.
+                    </p>
+                    <div className="hero-actions">
+                      <button className="btn btn-primary" onClick={() => askAssistant()}>
+                        <span className="btn-icon"><Icon name="ti-arrow-right" /></span>
+                        Ask the assistant
+                      </button>
+                      <button className="btn btn-outline" onClick={() => setActive("library")}>Search the library</button>
+                    </div>
+                    <ul className="hero-points">
+                      <li>Official calendar dates</li>
+                      <li>Live catalogue and notices</li>
+                      <li>No personal data stored</li>
+                    </ul>
+                  </div>
+
+                  <div className="hero-visual" aria-label="Today at a glance">
+                    <div className="float float-main">
+                      <div className="float-head">
+                        <span>Next on campus</span>
+                        <Icon name="ti-calendar-event" />
+                      </div>
+                      {loading && <Empty>Loading…</Empty>}
+                      {!loading && upcomingEvents.slice(0, 2).map((event) => (
+                        <div key={event.id} className="mini-row">
+                          <DateBadge value={event.date} />
+                          <div>
+                            <strong>{event.name}</strong>
+                            <small>{event.time}{event.data_source === "mock" ? " · mock data" : ""}</small>
+                          </div>
+                        </div>
+                      ))}
+                      {!loading && !upcomingEvents.length && <Empty>No upcoming institute dates.</Empty>}
+                    </div>
+
+                    <div className="float float-exam">
+                      <span className="float-kicker"><Icon name="ti-pencil" /> Next exam window</span>
+                      <strong>{nextExam ? nextExam.course : "None scheduled"}</strong>
+                      {nextExam && <small>{formatExamWindow(nextExam)}</small>}
+                    </div>
+
+                    <div className="float float-notice">
+                      <span className="float-kicker"><Icon name="ti-bell" /> Latest notice</span>
+                      <strong>{latestNotice ? latestNotice.title : "No notices loaded"}</strong>
+                      {latestNotice && <small>{latestNotice.from}</small>}
+                    </div>
+
+                    <button className="float float-ask" onClick={() => askAssistant("What's for lunch today?")}>
+                      <span className="spark"><Icon name="ti-sparkles" /></span>
+                      <span>“What's for lunch today?”</span>
+                    </button>
+                  </div>
+                </section>
+
+                <section className="band">
+                  <div className="grid grid-3">
+                    <Card>
+                      <CardTitle action={<button className="link" onClick={() => setActive("cafeteria")}>Full menu</button>}>
+                        Today's lunch
+                      </CardTitle>
+                      {lunch.length ? (
+                        <ul className="dot-list">
+                          {lunch.map((item) => <li key={item}>{item}</li>)}
+                        </ul>
+                      ) : (
+                        <Empty>{menuStatus.message || "No official public menu is available."}</Empty>
+                      )}
+                      {menuStatus.status === "mock" && <MockTag>Mock data · sample menu</MockTag>}
+                    </Card>
+
+                    <Card>
+                      <CardTitle action={<button className="link" onClick={() => setActive("academics")}>Calendar</button>}>
+                        Exam windows
+                      </CardTitle>
+                      {exams.map((exam) => (
+                        <div key={`${exam.course_code}-${exam.date}`} className="list-row">
+                          <span>{exam.course}</span>
+                          <small>{formatExamWindow(exam)}</small>
+                        </div>
+                      ))}
+                      {!exams.length && <Empty>The academic calendar has not loaded.</Empty>}
+                    </Card>
+
+                    <Card>
+                      <CardTitle action={<button className="link" onClick={() => setActive("notices")}>All notices</button>}>
+                        Recent notices
+                      </CardTitle>
+                      {notices.slice(0, 4).map((notice) => (
+                        <div key={notice.id} className="notice-row">
+                          <span className={`tag ${notice.data_source === "mock" ? "tag-mock" : notice.urgent ? "tag-urgent" : "tag-info"}`}>
+                            {notice.data_source === "mock" ? "Mock" : notice.urgent ? "Urgent" : "Info"}
+                          </span>
+                          <span className="notice-title">{notice.title}</span>
+                        </div>
+                      ))}
+                      {!notices.length && <Empty>Official notices have not loaded.</Empty>}
+                    </Card>
+                  </div>
+                </section>
+              </>
+            )}
+
+            {active !== "home" && (
+              <section className="page">
+                <div className="page-head">
+                  <h1 className="gradient-text">{PAGE_COPY[active].title}</h1>
+                  <p className="lead">{PAGE_COPY[active].lead}</p>
+                </div>
+
+                {loading && <Card><Empty>Loading campus data…</Empty></Card>}
+
+                {!loading && active === "library" && (
+                  <>
+                    <div className="search">
+                      <Icon name="ti-search" />
+                      <input value={libSearch} onChange={(event) => setLibSearch(event.target.value)}
+                        placeholder="Search by title or author…" aria-label="Search the library catalogue" />
+                      <a className="btn btn-outline btn-sm" href={`${MGCL_OPAC_SEARCH}?q=${encodeURIComponent(libSearch.trim())}`} target="_blank" rel="noreferrer">
+                        Open MGCL OPAC
+                      </a>
+                    </div>
+                    {books.length > 0 && (
+                      <div className="chips">
+                        <span className="chip chip-good">{bookCounts.available} available</span>
+                        <span className="chip chip-warn">{bookCounts.borrowed} on loan</span>
+                        <span className="chip chip-info">{bookCounts.reserved} reserved</span>
+                        <span className="muted small">in these results</span>
+                      </div>
+                    )}
+                    <p className={`small ${libraryError ? "error-text" : "muted"}`}>
+                      {libraryError || (libraryLoading ? "Searching the live MGCL catalogue…" : "Availability reflects public catalogue results. Your own loans stay in your MGCL account.")}
+                    </p>
+                    <div className="grid grid-auto">
+                      {books.map((book) => (
+                        <Card key={book.id} className="book">
+                          <div className="book-head">
+                            <div>
+                              <strong>{book.title}</strong>
+                              <small>{book.author}</small>
+                            </div>
+                            <span className={`status status-${book.status}`}>{book.status}</span>
+                          </div>
+                          {book.data_source === "mock" && <MockTag />}
+                          {book.availability && <p className="small muted">{book.availability}</p>}
+                          {book.url && <a className="link" href={book.url} target="_blank" rel="noreferrer">View record at MGCL</a>}
+                        </Card>
                       ))}
                     </div>
-                  )}
-                  {msg.role === "ai" && (msg.sources?.length > 0 || msg.trace) && (
-                    <div style={{ marginTop: 8, paddingTop: 7, borderTop: "1px solid #1E293B", color: "#64748B", fontSize: 11, lineHeight: 1.35 }}>
-                      {msg.sources?.length > 0 && <div>Source: {formatSources(msg.sources)}</div>}
-                      {msg.trace && <div title={msg.trace.llm_error || ""}>{formatTrace(msg.trace)}</div>}
+                    {!libraryLoading && !libraryError && !books.length && (
+                      <Card className="empty-card">
+                        <Icon name="ti-books" className="empty-icon" />
+                        <Empty>
+                          {libSearch.trim() ? "No matching records came back from the MGCL catalogue." : "Type a title or an author to search the live MGCL catalogue."}
+                        </Empty>
+                      </Card>
+                    )}
+                  </>
+                )}
+
+                {!loading && active === "cafeteria" && (
+                  <>
+                    {menuStatus.status !== "available" && (
+                      <div className="banner banner-warn">
+                        <Icon name="ti-info-circle" />
+                        <div>
+                          {menuStatus.message || "No official public mess menu is currently available."}
+                          {menuStatus.source_url && (
+                            <div className="banner-detail">
+                              <a href={menuStatus.source_url} target="_blank" rel="noreferrer">Example bhawan information page (no menu published)</a>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                    <div className="segmented" role="tablist">
+                      {Object.keys(menus).map((tab) => (
+                        <button key={tab} role="tab" aria-selected={menuTab === tab} className={menuTab === tab ? "active" : ""} onClick={() => setMenuTab(tab)}>
+                          {tab}
+                        </button>
+                      ))}
                     </div>
-                  )}
-                </div>
-              </div>
-            ))}
-            {typing && (
-              <div style={{ display: "flex", gap: 4, padding: "12px 14px", width: 56, background: "#131929", borderRadius: "12px 12px 12px 2px" }}>
-                {[0, 1, 2].map((dot) => (
-                  <div key={dot} style={{ width: 6, height: 6, borderRadius: "50%", background: "#475569", animation: `bounce 1.2s ${dot * 0.2}s infinite` }} />
-                ))}
-              </div>
+                    <div className="grid grid-auto-sm">
+                      {(menus[menuTab] || []).map((item) => (
+                        <Card key={item} className="meal">
+                          <span className="meal-icon"><Icon name="ti-bowl" /></span>
+                          <strong>{item}</strong>
+                        </Card>
+                      ))}
+                    </div>
+                    {Object.keys(timings).length > 0 && (
+                      <Card className="spaced">
+                        <CardTitle>Timings</CardTitle>
+                        {Object.entries(timings).map(([meal, time]) => (
+                          <div key={meal} className="list-row">
+                            <span className="capitalize">{meal}</span>
+                            <small>{time}</small>
+                          </div>
+                        ))}
+                      </Card>
+                    )}
+                  </>
+                )}
+
+                {!loading && active === "events" && (
+                  <>
+                    <p className="small muted">A static snapshot of the official Autumn 2026-27 calendar; a consolidated live events feed was not found.</p>
+                    <div className="grid grid-auto">
+                      {events.map((event) => (
+                        <Card key={event.id} className="event">
+                          <div className="event-head">
+                            <DateBadge value={event.date} />
+                            <div className="event-tags">
+                              <span className="tag tag-info">{event.tag}</span>
+                              {event.data_source === "mock" && <MockTag>Mock · demo event</MockTag>}
+                              {event.data_source === "official_static" && <span className="tag tag-official">Official calendar</span>}
+                            </div>
+                          </div>
+                          <h3>{event.url ? <a href={event.url} target="_blank" rel="noreferrer">{event.name}</a> : event.name}</h3>
+                          <p className="small muted">by {event.org}</p>
+                          <div className="meta">
+                            <span><Icon name="ti-clock" />{event.time}</span>
+                            <span><Icon name="ti-map-pin" />{event.venue}</span>
+                          </div>
+                        </Card>
+                      ))}
+                    </div>
+                    {!events.length && <Card><Empty>No events are available.</Empty></Card>}
+                  </>
+                )}
+
+                {!loading && active === "academics" && (
+                  <>
+                    <div className="grid grid-2">
+                      <Card>
+                        <CardTitle>Exam schedule</CardTitle>
+                        {exams.map((exam) => (
+                          <div key={`${exam.course_code}-${exam.date}`} className="timeline-row">
+                            <DateBadge value={exam.date} />
+                            <div>
+                              <strong>{exam.course}</strong>
+                              <small>{formatExamWindow(exam)}</small>
+                            </div>
+                          </div>
+                        ))}
+                        {!exams.length && <Empty>The exam schedule has not loaded.</Empty>}
+                      </Card>
+
+                      <Card className="private-card">
+                        <span className="private-icon"><Icon name="ti-lock" /></span>
+                        <h3>Your grades and attendance stay private</h3>
+                        <p className="small">
+                          {personalRecord?.message || "CampusIQ is shared by every student, so it does not store or show anyone's CGPA, grades, attendance or courses."}
+                        </p>
+                        <button className="btn btn-outline btn-sm" onClick={() => askAssistant("What is the attendance policy?")}>
+                          Ask about the attendance policy
+                        </button>
+                      </Card>
+                    </div>
+
+                    {calendar && (
+                      <Card className="spaced">
+                        <CardTitle action={<a className="link" href={calendar.calendar_url} target="_blank" rel="noreferrer">Official calendar PDF</a>}>
+                          Academic calendar · {calendar.semester}
+                        </CardTitle>
+                        <div className="kv-grid">
+                          <div><small>Classes begin</small><strong>{formatDate(calendar.classes_begin)}</strong></div>
+                          <div><small>First-year classes</small><strong>{formatDate(calendar.first_year_classes_begin)}</strong></div>
+                          <div><small>Last teaching day</small><strong>{formatDate(calendar.last_teaching_day)}</strong></div>
+                          <div><small>Foundation Day</small><strong>{formatDate(calendar.foundation_day)}</strong></div>
+                          <div><small>Grades released by</small><strong>{formatDate(calendar.grades_communicated_by)}</strong></div>
+                          <div><small>Spring classes begin</small><strong>{formatDate(calendar.spring_classes_begin)}</strong></div>
+                        </div>
+                        {(calendar.holidays || []).length > 0 && (
+                          <div className="chips">
+                            {calendar.holidays.map((holiday) => (
+                              <span key={holiday.name} className="chip chip-info">{holiday.name} · {formatDate(holiday.date)}</span>
+                            ))}
+                          </div>
+                        )}
+                      </Card>
+                    )}
+                  </>
+                )}
+
+                {!loading && active === "notices" && (
+                  <div className="stack">
+                    {notices.map((notice) => (
+                      <Card key={notice.id} className={`notice ${notice.urgent ? "urgent" : ""}`}>
+                        <div>
+                          <div className="notice-tags">
+                            {notice.urgent && <span className="tag tag-urgent">Urgent</span>}
+                            {notice.data_source === "mock" && <MockTag />}
+                          </div>
+                          {notice.url
+                            ? <a className="notice-link" href={notice.url} target="_blank" rel="noreferrer">{notice.title}</a>
+                            : <strong>{notice.title}</strong>}
+                          <small>Issued by {notice.from}</small>
+                        </div>
+                        <span className="muted small nowrap">{formatDate(notice.date)}</span>
+                      </Card>
+                    ))}
+                    {!notices.length && (
+                      <Card><Empty>No official notices are currently available. If this persists, check the source warning above.</Empty></Card>
+                    )}
+                  </div>
+                )}
+              </section>
             )}
-            <div ref={chatEnd} />
-          </div>
 
-          <div style={{ padding: "12px 16px 16px", borderTop: "1px solid #1E293B" }}>
-            <div style={{ display: "flex", gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
-              {["Today's menu?", "Attendance policy?", "Events this week", "Library timings?"].map((question) => (
-                <button key={question} onClick={() => sendMsg(question)} disabled={typing}
-                  style={{ fontSize: 11, padding: "4px 10px", borderRadius: 6, border: "1px solid #1E293B", background: "transparent", color: "#64748B", cursor: "pointer" }}>
-                  {question}
+            <p className="footnote">
+              Sample data fills sources that have no public feed and is always labeled MOCK DATA. CampusIQ keeps no personal student records.
+            </p>
+          </main>
+
+          {aiOpen && (
+            <aside className="assistant" aria-label="AI assistant">
+              <div className="assistant-head">
+                <span className="spark"><Icon name="ti-sparkles" /></span>
+                <div>
+                  <strong>Campus assistant</strong>
+                  <small className={`state state-${assistantState.tone}`} title={llmStatus?.reason || llmStatus?.last_error || ""}>{assistantState.label}</small>
+                </div>
+                <button className="icon-btn small" onClick={() => setAiOpen(false)} aria-label="Close assistant">
+                  <Icon name="ti-x" />
                 </button>
-              ))}
-            </div>
-            <div style={{ display: "flex", gap: 8 }}>
-              <input value={input} onChange={(event) => setInput(event.target.value)} onKeyDown={(event) => event.key === "Enter" && !typing && sendMsg()}
-                placeholder="Ask anything about campus..."
-                style={{ flex: 1, padding: "9px 12px", background: "#131929", border: "1px solid #1E293B", borderRadius: 8, color: "#E2E8F0", fontSize: 13, outline: "none" }} />
-              <button onClick={() => sendMsg()} disabled={typing}
-                style={{ padding: "9px 12px", borderRadius: 8, border: "none", background: "#3B82F6", color: "#fff", cursor: "pointer", fontSize: 14, display: "flex", alignItems: "center" }}>
-                <i className="ti ti-send" style={{ fontSize: 16 }} aria-hidden="true" />
-              </button>
-            </div>
-          </div>
-        </aside>
-      )}
+              </div>
 
-      <style>{`
-        @keyframes bounce {
-          0%, 60%, 100% { transform: translateY(0); }
-          30% { transform: translateY(-5px); }
-        }
-        ::-webkit-scrollbar { width: 4px; height: 4px; }
-        ::-webkit-scrollbar-track { background: transparent; }
-        ::-webkit-scrollbar-thumb { background: #1E293B; border-radius: 4px; }
-      `}</style>
+              <div className="chat">
+                {messages.map((msg, index) => (
+                  <div key={`${msg.role}-${index}`} className={`bubble-row ${msg.role === "user" ? "mine" : ""}`}>
+                    <div className={`bubble ${msg.role === "user" ? "bubble-user" : "bubble-ai"} ${msg.failed ? "failed" : ""}`}>
+                      {msg.text}
+                      {msg.role === "ai" && msg.citations?.length > 0 && (
+                        <div className="citations">
+                          {msg.citations.map((hit) => (
+                            hit.url
+                              ? <a key={`${hit.title}-${hit.page}`} href={hit.url} target="_blank" rel="noreferrer"><Icon name="ti-file-text" />{hit.title}{hit.page ? `, p. ${hit.page}` : ""}</a>
+                              : <span key={`${hit.title}-${hit.page}`}><Icon name="ti-file-text" />{hit.title}</span>
+                          ))}
+                        </div>
+                      )}
+                      {msg.role === "ai" && (msg.sources?.length > 0 || msg.trace) && (
+                        <div className="trace">
+                          {msg.sources?.length > 0 && <div>Source: {formatSources(msg.sources)}</div>}
+                          {msg.trace && <div title={msg.trace.llm_error || ""}>{formatTrace(msg.trace)}</div>}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))}
+                {typing && (
+                  <div className="bubble-row">
+                    <div className="bubble bubble-ai typing">
+                      <span /><span /><span />
+                    </div>
+                  </div>
+                )}
+                <div ref={chatEnd} />
+              </div>
+
+              <div className="composer">
+                <div className="suggestions">
+                  {SUGGESTED_QUESTIONS.map((question) => (
+                    <button key={question} onClick={() => sendMsg(question)} disabled={typing}>{question}</button>
+                  ))}
+                </div>
+                <form className="composer-row" onSubmit={(event) => { event.preventDefault(); sendMsg(); }}>
+                  <input ref={chatInput} value={input} onChange={(event) => setInput(event.target.value)}
+                    placeholder="Ask anything about campus…" aria-label="Message the assistant" />
+                  <button type="submit" className="send" disabled={typing || !input.trim()} aria-label="Send">
+                    <Icon name="ti-send" />
+                  </button>
+                </form>
+              </div>
+            </aside>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

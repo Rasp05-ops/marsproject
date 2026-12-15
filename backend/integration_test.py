@@ -104,8 +104,9 @@ def main():
 
         calendar = expect_ok("/api/academics")
         assert calendar["public_calendar"]["retrieval_mode"] == "static_snapshot"
-        assert calendar["student_data_source"] == "mock"
-        assert calendar["courses"] and all(course["data_source"] == "mock" for course in calendar["courses"])
+        assert calendar["personal_record"]["status"] == "not_connected"
+        assert not {"courses", "cgpa", "profile", "average_attendance"} & set(calendar)
+        assert not {"books_borrowed", "average_attendance"} & set(dashboard["stats"])
 
         menu = expect_ok("/api/cafeteria/menu")
         assert menu["status"] == "mock"
