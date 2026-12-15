@@ -790,6 +790,26 @@ h1, h2, h3 { margin: 0; letter-spacing: -0.03em; }
 
 .user-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+.signout-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 42px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 0.15s, box-shadow 0.15s, border-color 0.15s;
+}
+.signout-btn .ti { font-size: 17px; }
+.signout-btn:hover { box-shadow: var(--shadow-sm); transform: translateY(-1px); border-color: #e4b9b0; color: #b23b2e; }
+
 .avatar {
   width: 32px;
   height: 32px;
@@ -855,11 +875,14 @@ h1, h2, h3 { margin: 0; letter-spacing: -0.03em; }
 @media (max-width: 560px) {
   .backdrop { padding: 0; }
   .shell { border-radius: 0; }
-  .brand-text small { display: none; }
+  .brand-text { display: none; }
+  .refresh-btn { display: none; }
   .hero h1 { font-size: 38px; }
   .hero-actions .btn { flex: 1; }
   .user-name { display: none; }
   .user-chip { padding: 4px; }
+  .top-actions { gap: 6px; }
+  .signout-btn { padding: 0 12px; }
   .signin-card { border-radius: 0; min-height: 100%; justify-content: center; padding: 32px 22px; }
   .signin-card h1 { font-size: 36px; }
   .signin-card .btn { align-self: stretch; }
@@ -867,3 +890,4 @@ h1, h2, h3 { margin: 0; letter-spacing: -0.03em; }
   .notice { flex-direction: column; gap: 6px; }
   .list-row { flex-direction: column; gap: 2px; }
 }
+
