@@ -8,6 +8,8 @@ import json
 import re
 from typing import Any
 
+from app.core.results import results_for
+
 _WORD = re.compile(r"[a-z0-9]+")
 
 
@@ -61,8 +63,10 @@ def check_result_field(results: dict[str, Any], expect: dict[str, Any] | None) -
     """For follow-ups: e.g. {"tool": "cafeteria.get_menu", "field": "meal", "equals": "dinner"}."""
     if not expect:
         return None
-    result = results.get(expect["tool"])
-    return isinstance(result, dict) and result.get(expect["field"]) == expect["equals"]
+    return any(
+        isinstance(result, dict) and result.get(expect["field"]) == expect["equals"]
+        for result in results_for(results, expect["tool"])
+    )
 
 
 JUDGE_SYSTEM = (

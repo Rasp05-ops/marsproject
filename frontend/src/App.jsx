@@ -86,6 +86,8 @@ function formatTrace(trace) {
   if (tools) parts.push(`${tools} tool call${tools === 1 ? "" : "s"}`);
   const tokens = (trace.tokens?.input || 0) + (trace.tokens?.output || 0);
   if (tokens) parts.push(`${tokens} tokens`);
+  const check = { passed: "checked against sources", revised: "corrected after a source check", flagged: "parts not confirmed by sources" }[trace.check?.status];
+  if (check) parts.push(check);
   return parts.join(" · ");
 }
 

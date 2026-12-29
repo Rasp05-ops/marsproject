@@ -15,7 +15,9 @@ The project includes three evaluations (tool routing, document retrieval, answer
                                 1. canned reply (greetings, "help")
                                 2. LLM + native function calling over tools discovered via MCP list_tools
                                    (history-aware, ≤3 tool rounds, invented tool names rejected)
-                                3. fallback: whole-word keyword router + template answers
+                                3. optional checker agent: verifies rule and date answers
+                                   against the documents, sends problems back for one revision
+                                4. fallback: whole-word keyword router + template answers
                                    │
                     MCP client (in-memory, or streamable HTTP in Docker)
                                    │
@@ -52,10 +54,22 @@ CampusIQ is shared by many students, so it stores and shows no individual record
 
 - **Native function calling** with Gemini (`google-genai`, pinned) or OpenAI. Tools and their JSON schemas come from MCP `list_tools`; schemas are reduced to the subset both providers accept.
 - **Validation**: each function call is resolved against the discovered registry. An invented tool name is not executed; the model gets an error listing the real tools, and the name is reported in the trace.
+- **Dates**: the prompt carries today's date in Roorkee, so "what's the next holiday?" and "is it over?" resolve.
+- **Parallel lookups**: tool calls the model makes in the same round run at the same time. Repeated calls to one tool are all kept in `results`: lists are merged, other results get a numbered key such as `cafeteria.get_menu#2`.
 - **Conversation memory**: the frontend sends the last 8 turns; the LLM receives them, and the keyword fallback retries a message that routes nowhere with the previous user turn prepended ("When is it?" after "Tell me about Thomso").
 - **Fallback**: if no key is configured or the provider call fails, a whole-word keyword router picks tools and templates write the answer (with MOCK DATA labels and document citations).
 - **Honesty rules**: the system prompt and the templates both require MOCK DATA labels for mock results and citations for document answers; the answer evaluation checks both.
 - **Security**: API keys live only in the server environment. The request model forbids unknown fields, so a client cannot send a key.
+
+### Checker agent
+
+With `CHECKER_ENABLED=true`, a second agent reviews every LLM answer that used the official documents or the academic calendar (`app/services/checker.py`). It has its own instructions, its own conversation and only those two tools, so it can search the documents again before it decides.
+
+1. The assistant drafts an answer.
+2. The checker compares each rule, number, date and condition in the draft with the evidence and returns a JSON verdict.
+3. If it finds problems, they go back to the assistant with any new evidence, and the assistant revises once.
+
+`trace.check` records the outcome (`passed`, `revised`, `flagged` when the revision failed, `unavailable` when the checker failed) with its own time and tokens. A failed check never blocks a reply. The checker is off by default: it adds at least one LLM call to each checked answer, and the comparison below decides whether it is worth that. The other tools skip it because their answers restate one lookup.
 
 ## Observability
 
@@ -65,7 +79,7 @@ Every assistant response carries a `trace`:
 {"total_ms": 1840.2, "routing": "llm", "answer_source": "llm", "provider": "google",
  "llm_ms": 1612.5, "llm_rounds": 2, "tokens": {"input": 1890, "output": 74},
  "tools": [{"name": "handbook.search_documents", "ms": 12.4, "ok": true}],
- "rejected_tools": [], "llm_error": null}
+ "rejected_tools": [], "llm_error": null, "check": null}
 ```
 
 The UI shows it under each reply ("LLM · 1.8 s · 1 tool call · 1964 tokens"). `GET /api/metrics` summarises the last 500 requests: latency p50/p95/max, LLM latency, average tokens per LLM request, routing mix, LLM and tool error rates, per-tool median latency, and invented tool names. The settings panel in the UI shows these numbers.
@@ -77,18 +91,19 @@ All runners are in `backend/evals/` and write per-question JSON to `evals/result
 ### Routing: LLM vs keyword router
 
 ```bash
-python -m evals.run_routing_eval                 # both question sets, keyword + LLM
+python -m evals.run_routing_eval                 # all question sets, keyword + LLM
 python -m evals.run_routing_eval --no-llm        # keyword only, works offline
 ```
 
 - `routing_questions.jsonl` (55 questions) is the development set; the keyword router's word lists were tuned on it.
 - `routing_heldout.jsonl` (30 questions) was written after the router was finished and never used to change it. It is the headline number.
+- `routing_multi.jsonl` (20 questions) asks for two or three things at once, and was also never used to change a router. It is separate so the other two scores stay comparable over time.
 - Reported: exact tool-set accuracy with a 95% Wilson interval, server-level accuracy, micro precision/recall/F1, per-category accuracy, invented tool names, and an exact McNemar test on the paired LLM vs keyword outcomes.
 
-| Router | Development set (55) | Held-out set (30) |
-| --- | --- | --- |
-| Keyword | 94.5% (95% CI 85–98%) | 56.7% (95% CI 39–73%) |
-| LLM (`gemini-3.1-flash-lite`) | run `python -m evals.run_routing_eval` | run it and record here |
+| Router | Development set (55) | Held-out set (30) | Multi-part set (20) |
+| --- | --- | --- | --- |
+| Keyword | 94.5% (95% CI 85–98%) | 56.7% (95% CI 39–73%) | 55.0% (95% CI 34–74%) |
+| LLM (`gemini-3.1-flash-lite`) | run `python -m evals.run_routing_eval` | run it and record here | run it and record here |
 
 The gap between the two keyword numbers is overfitting to the development set: paraphrases such as "what are they cooking tonight" or "I need something to read on reinforcement learning" contain none of its words. That gap is the case for LLM routing, and the held-out set is how it is measured.
 
@@ -106,9 +121,12 @@ python -m evals.run_retrieval_eval --show-misses
 python -m evals.run_answer_eval                          # judge = same provider
 python -m evals.run_answer_eval --judge-provider openai  # judge from another model family (less self-preference)
 python -m evals.run_answer_eval --no-judge               # deterministic checks only
+python -m evals.run_answer_eval --compare-checker        # one agent vs. one agent plus the checker
 ```
 
-20 questions, including three follow-ups that only make sense with their history and three out-of-scope questions. Each answer goes through the real assistant and is scored on: routed tools, resolved follow-up arguments (e.g. `meal = breakfast`), MOCK DATA labeling, document citation, and **faithfulness**: an LLM judge lists the answer's campus claims and those not supported by the tool results (score = supported / total). It also reports p50/p95 latency, tokens per request and the routing mix.
+36 questions, including three follow-ups that only make sense with their history, three out-of-scope questions, and compound, date-dependent and false-premise questions about the rules. Each answer goes through the real assistant and is scored on: routed tools, resolved follow-up arguments (e.g. `meal = breakfast`), MOCK DATA labeling, document citation, and **faithfulness**: an LLM judge lists the answer's campus claims and those not supported by the tool results (score = supported / total). It also reports p50/p95 latency, tokens per request and the routing mix.
+
+`--compare-checker` answers every question without and with the checker and prints both columns, plus an exact McNemar test on fully faithful answers. Run the document ingest first, and use a judge from another provider if you can, because the checker and a same-model judge can share blind spots. Results are not recorded yet: the checker should stay only if faithfulness rises enough to justify the extra latency and tokens.
 
 ## Tests
 
@@ -140,6 +158,7 @@ backend/
 │   ├── mcp_servers/          One FastMCP server per domain (+ handbook)
 │   └── services/
 │       ├── assistant.py        orchestration: canned -> LLM tool loop -> keyword fallback
+│       ├── checker.py          second agent: verifies rule and date answers
 │       ├── llm.py              Gemini/OpenAI sessions, history, tokens, JSON-mode judge call
 │       └── mcp_registry.py     runtime tool discovery and MCP client calls
 ├── microservices/            One FastAPI app per server: REST routes + MCP at /mcp
@@ -177,6 +196,7 @@ Backend (`backend/.env` locally, Render dashboard in production):
 | `LLM_PROVIDER` | auto (Google first) | `google` or `openai` |
 | `GOOGLE_API_KEY`, `GOOGLE_MODEL` | `gemini-3.1-flash-lite` | Gemini |
 | `OPENAI_API_KEY`, `OPENAI_MODEL` | `gpt-4o-mini` | OpenAI |
+| `CHECKER_ENABLED` | `false` | Second agent that checks rule and date answers against the documents |
 | `USE_MICROSERVICES` | `false` | Call the MCP services over HTTP |
 | `MCP_LIBRARY_URL` ... `MCP_HANDBOOK_URL` | Compose service names | Base URL of each service (MCP endpoint is `<base>/mcp`) |
 | `KNOWLEDGE_CORPUS` | `app/knowledge/corpus.jsonl` | Path of the ingested corpus |

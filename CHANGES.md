@@ -1,5 +1,12 @@
 # Changes: applied-AI upgrade (December 2026)
 
+## Checker agent and assistant fixes
+- **Checker agent** (off unless `CHECKER_ENABLED=true`): a second agent checks answers about rules and official dates against the documents, can search them itself, and sends problems back to the assistant for one revision. The reply's trace line shows the outcome.
+- **Measuring it**: `python -m evals.run_answer_eval --compare-checker` answers each question without and with the checker. 16 new answer questions and a 20-question multi-part routing set.
+- Fixed: the assistant was never told today's date.
+- Fixed: two calls to the same tool in one question (breakfast and dinner) kept only the last result.
+- Fixed: lookups requested together ran one after another; they now run at the same time.
+
 ## Sign in with Google (IITR emails)
 - Channel i turned out to be reachable only from IITR's network (campus Wi-Fi or VPN), so production sign-in uses Google instead: Google's button on the sign-in screen, and `POST /api/auth/google`, which verifies the ID token and admits only verified `iitr.ac.in` addresses (subdomains included). Set `GOOGLE_OAUTH_CLIENT_ID` and `SESSION_SECRET` on Render. The Channel i code stays for when IMG offers a way in.
 - Clear **Sign out** button: a labelled pill next to your name in the top bar (it was an unlabelled icon), plus a Sign out button on your account card under Academics. Signing out clears the session and returns to the sign-in screen. On phones the refresh icon and brand name are hidden so the button fits.

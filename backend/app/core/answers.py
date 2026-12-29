@@ -9,6 +9,7 @@ from datetime import date
 from typing import Any
 
 from app.core.keyword_router import contains_any
+from app.core.results import results_for
 
 
 def answer_from_results(message: str, results: dict[str, Any]) -> str:
@@ -27,8 +28,7 @@ def answer_from_results(message: str, results: dict[str, Any]) -> str:
         else:
             parts.append("MGCL's public catalog returned no matching records.")
 
-    if "cafeteria.get_menu" in results:
-        menu = results["cafeteria.get_menu"]
+    for menu in results_for(results, "cafeteria.get_menu"):
         if menu["status"] in {"available", "mock"}:
             items = ", ".join(menu["items"])
             source_label = "MOCK DATA: " if menu["status"] == "mock" else ""

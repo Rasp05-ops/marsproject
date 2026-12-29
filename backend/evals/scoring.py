@@ -101,6 +101,21 @@ def mcnemar_exact(b: int, c: int) -> float:
     return min(1.0, 2 * tail)
 
 
+def compare_faithful(without: list[dict], with_checker: list[dict]) -> dict:
+    """Paired comparison of fully faithful answers (faithfulness 1.0), question by question.
+
+    A pair counts only if the judge scored both answers.
+    """
+    pairs = [
+        (a["faithfulness"] == 1.0, b["faithfulness"] == 1.0)
+        for a, b in zip(without, with_checker)
+        if a["faithfulness"] is not None and b["faithfulness"] is not None
+    ]
+    gained = sum(1 for a, b in pairs if b and not a)
+    lost = sum(1 for a, b in pairs if a and not b)
+    return {"pairs": len(pairs), "only_with_checker": gained, "only_without_checker": lost, "mcnemar_p": mcnemar_exact(gained, lost)}
+
+
 def retrieval_metrics(ranked_docs: list[list[str]], expected: list[set[str]], ks: tuple[int, ...] = (1, 3, 5)) -> dict:
     """Document-level recall@k and mean reciprocal rank.
 

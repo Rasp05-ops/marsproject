@@ -2,17 +2,19 @@
 
 Run from the backend/ directory:
 
-    python -m evals.run_routing_eval                       # both sets, keyword + LLM
+    python -m evals.run_routing_eval                       # all sets, keyword + LLM
     python -m evals.run_routing_eval --set heldout         # only the held-out set
     python -m evals.run_routing_eval --no-llm              # keyword router only (works offline)
     python -m evals.run_routing_eval --provider openai --show-errors
 
-Two question sets:
+Three question sets:
 
 - routing_questions.jsonl (55): written while the keyword router was being built, so the
   keyword score on it is optimistic (its word lists were tuned with these questions in view).
 - routing_heldout.jsonl (30): written afterwards and never used to change either router.
   Report this one as the headline number.
+- routing_multi.jsonl (20): questions that ask for two or three things at once, also never used to change
+  either router. Kept apart so the scores on the other two sets stay comparable over time.
 
 Only the routing decision is scored: the LLM's first turn of native function calling,
 before any tool runs. Greetings and help prompts that the assistant answers without
@@ -31,7 +33,11 @@ from app.core.keyword_router import canned_answer, route_tools
 from evals.scoring import RoutingScorer, load_jsonl, mcnemar_exact
 
 HERE = Path(__file__).resolve().parent
-SETS = {"main": HERE / "routing_questions.jsonl", "heldout": HERE / "routing_heldout.jsonl"}
+SETS = {
+    "main": HERE / "routing_questions.jsonl",
+    "heldout": HERE / "routing_heldout.jsonl",
+    "multi": HERE / "routing_multi.jsonl",
+}
 RESULTS_DIR = HERE / "results"
 
 
@@ -89,7 +95,7 @@ def print_table(summaries: list[dict]) -> None:
 
 async def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--set", choices=["main", "heldout", "both"], default="both")
+    parser.add_argument("--set", choices=[*SETS, "all"], default="all")
     parser.add_argument("--provider", choices=["google", "openai"], default=None)
     parser.add_argument("--no-llm", action="store_true", help="score only the keyword router")
     parser.add_argument("--delay", type=float, default=0.5, help="seconds between LLM calls (rate limits)")
@@ -97,7 +103,7 @@ async def main() -> None:
     args = parser.parse_args()
 
     report: dict = {}
-    for name in (["main", "heldout"] if args.set == "both" else [args.set]):
+    for name in (SETS if args.set == "all" else [args.set]):
         questions = load_jsonl(SETS[name])
         print(f"\n=== {name} set: {SETS[name].name} ({len(questions)} questions) ===")
         scorers = [RoutingScorer("keyword")]

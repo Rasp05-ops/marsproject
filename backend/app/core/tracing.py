@@ -28,6 +28,7 @@ class Trace:
     tools: list[dict[str, Any]] = field(default_factory=list)
     llm_error: str | None = None
     rejected_tools: list[str] = field(default_factory=list)
+    check: dict[str, Any] | None = None  # the checker agent's outcome; None when it did not run
 
     def add_llm_call(self, elapsed_ms: float, input_tokens: int = 0, output_tokens: int = 0) -> None:
         self.llm_ms += elapsed_ms
@@ -40,6 +41,20 @@ class Trace:
         if error:
             entry["error"] = error[:200]
         self.tools.append(entry)
+
+    def add_check(self, outcome: dict[str, Any], own: "Trace", elapsed_ms: float) -> None:
+        """Record what the checker decided and cost. Its LLM calls also count towards the request's totals."""
+        self.llm_ms += own.llm_ms
+        self.llm_rounds += own.llm_rounds
+        self.input_tokens += own.input_tokens
+        self.output_tokens += own.output_tokens
+        self.check = {
+            **outcome,
+            "ms": round(elapsed_ms, 1),
+            "llm_rounds": own.llm_rounds,
+            "tokens": {"input": own.input_tokens, "output": own.output_tokens},
+            "error": own.llm_error,
+        }
 
     def finish(self, answer_source: str) -> dict[str, Any]:
         total_ms = (time.perf_counter() - self.started) * 1000
@@ -54,6 +69,7 @@ class Trace:
             "tools": self.tools,
             "rejected_tools": self.rejected_tools,
             "llm_error": self.llm_error,
+            "check": self.check,
         }
 
 
@@ -105,6 +121,7 @@ class MetricsWindow:
             "routing": dict(Counter(t["routing"] for t in traces)),
             "answer_source": dict(Counter(t["answer_source"] for t in traces)),
             "llm_error_rate": round(sum(1 for t in traces if t["llm_error"]) / n, 3) if n else None,
+            "checks": dict(Counter(t["check"]["status"] for t in traces if t["check"])),
             "tool_calls": len(tool_calls),
             "tool_error_rate": round(sum(1 for tool in tool_calls if not tool["ok"]) / len(tool_calls), 3) if tool_calls else None,
             "tool_p50_ms": {name: percentile(values, 50) for name, values in sorted(per_tool.items())},

@@ -15,11 +15,13 @@ import logging
 import os
 import time
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from dotenv import load_dotenv
 
+from app.core.results import add_result
 from app.core.schemas import clean_schema, gemini_schema
 from app.core.tracing import Trace
 from app.services.mcp_registry import ToolSpec, resolve
@@ -69,6 +71,18 @@ SYSTEM_PROMPT = (
 )
 
 logger = logging.getLogger(__name__)
+
+# The servers run in UTC; students mean the date in Roorkee.
+INDIA_TIME = timezone(timedelta(hours=5, minutes=30))
+
+
+def with_today(prompt: str, now: datetime | None = None) -> str:
+    """Add the current date, which the model cannot know, so "next holiday" and "is it over?" resolve."""
+    now = (now or datetime.now(INDIA_TIME)).astimezone(INDIA_TIME)
+    return (
+        f"{prompt} Today is {now:%A}, {now.day} {now:%B %Y} in Roorkee. Work out words such as today, next and "
+        "this week from that date, and say when a date the student asks about has already passed."
+    )
 
 
 # --- provider selection -------------------------------------------------------
@@ -128,7 +142,7 @@ def _jsonable(value: Any) -> Any:
     return json.loads(json.dumps(value, default=str))
 
 
-def _history_turns(history: list[dict[str, str]] | None) -> list[dict[str, str]]:
+def history_turns(history: list[dict[str, str]] | None) -> list[dict[str, str]]:
     turns = [
         {"role": turn.get("role", "user"), "text": str(turn.get("text", ""))[:2000]}
         for turn in (history or [])
@@ -153,7 +167,7 @@ class _Usage:
 
 
 class _GeminiSession:
-    def __init__(self, tools: dict[str, ToolSpec], model: str) -> None:
+    def __init__(self, tools: dict[str, ToolSpec], model: str, system: str) -> None:
         types = genai_types
         self.types = types
         self.client = genai.Client(api_key=GOOGLE_KEY)
@@ -167,7 +181,7 @@ class _GeminiSession:
                 kwargs["parameters"] = gemini_schema(params)
             declarations.append(types.FunctionDeclaration(**kwargs))
         self.config = types.GenerateContentConfig(
-            system_instruction=SYSTEM_PROMPT,
+            system_instruction=system,
             temperature=0.0,
             max_output_tokens=MAX_OUTPUT_TOKENS,
             tools=[types.Tool(function_declarations=declarations)],
@@ -215,7 +229,7 @@ class _GeminiSession:
 
 
 class _OpenAISession:
-    def __init__(self, tools: dict[str, ToolSpec], model: str) -> None:
+    def __init__(self, tools: dict[str, ToolSpec], model: str, system: str) -> None:
         self.client = openai.OpenAI(api_key=OPENAI_KEY)
         self.model = model
         self.tools = [
@@ -229,7 +243,7 @@ class _OpenAISession:
             }
             for spec in tools.values()
         ]
-        self.messages: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM_PROMPT}]
+        self.messages: list[dict[str, Any]] = [{"role": "system", "content": system}]
 
     def add_history(self, turns: list[dict[str, str]]) -> None:
         for turn in turns:
@@ -276,14 +290,15 @@ class _OpenAISession:
             self.messages.append({"role": "tool", "tool_call_id": call.id, "content": json.dumps(output, default=str)})
 
 
-def _make_session(tools: dict[str, ToolSpec], provider: str | None):
+def _make_session(tools: dict[str, ToolSpec], provider: str | None, system: str = SYSTEM_PROMPT):
+    system = with_today(system)
     chosen = chosen_provider(provider)
     if not tools or not _provider_available(chosen):
         return None
     if chosen == "google":
-        return _GeminiSession(tools, GOOGLE_MODEL)
+        return _GeminiSession(tools, GOOGLE_MODEL, system)
     if chosen == "openai":
-        return _OpenAISession(tools, OPENAI_MODEL)
+        return _OpenAISession(tools, OPENAI_MODEL, system)
     return None
 
 
@@ -302,10 +317,23 @@ class ToolLoopResult:
     answer: str
     calls: list[tuple[str, dict[str, Any]]] = field(default_factory=list)  # validated, qualified names
     rejected: list[str] = field(default_factory=list)  # names the model invented
-    results: dict[str, Any] = field(default_factory=dict)
+    results: dict[str, Any] = field(default_factory=dict)  # by tool name; see app.core.results
+    session: Any = None  # the conversation so far, for a follow-up instruction
 
 
 Executor = Callable[[str, dict[str, Any]], Awaitable[Any]]
+
+
+async def _run_call(call: _Call, tools: dict[str, ToolSpec], execute: Executor) -> tuple[ToolSpec | None, Any, bool]:
+    """Run one call. Returns (tool or None if its name was invented, output for the model, whether it worked)."""
+    spec = resolve(call.name, tools)
+    if spec is None:
+        known = ", ".join(sorted(t.llm_name for t in tools.values()))
+        return None, {"error": f"Unknown tool '{call.name}'. Available tools: {known}"}, False
+    try:
+        return spec, await execute(spec.name, call.args), True
+    except Exception as exc:
+        return spec, {"error": str(exc)}, False
 
 
 async def run_tool_loop(
@@ -316,21 +344,25 @@ async def run_tool_loop(
     history: list[dict[str, str]] | None = None,
     trace: Trace | None = None,
     max_rounds: int = MAX_TOOL_ROUNDS,
+    system: str = SYSTEM_PROMPT,
 ) -> ToolLoopResult | None:
     """Let the model call MCP tools natively until it produces an answer.
+
+    Calls the model makes in the same round do not depend on each other, so they run at the
+    same time.
 
     Returns None when no LLM is configured or the provider call fails (the error is
     stored on `trace.llm_error`), so the caller can fall back to keyword routing.
     """
     try:
-        session = _make_session(tools, provider)
+        session = _make_session(tools, provider, system)
         if session is None:
             return None
         if trace is not None:
             trace.provider = chosen_provider(provider)
-        session.add_history(_history_turns(history))
+        session.add_history(history_turns(history))
         session.add_user(message)
-        outcome = ToolLoopResult(answer="")
+        outcome = ToolLoopResult(answer="", session=session)
 
         for round_index in range(max_rounds + 1):
             text, calls = await _timed_generate(session, trace)
@@ -338,28 +370,28 @@ async def run_tool_loop(
                 outcome.answer = text.strip()
                 return outcome
 
-            outputs: list[tuple[_Call, Any]] = []
-            for call in calls:
-                spec = resolve(call.name, tools)
+            outputs = await asyncio.gather(*(_run_call(call, tools, execute) for call in calls))
+            for call, (spec, output, ok) in zip(calls, outputs):
                 if spec is None:
                     outcome.rejected.append(call.name)
-                    known = ", ".join(sorted(t.llm_name for t in tools.values()))
-                    outputs.append((call, {"error": f"Unknown tool '{call.name}'. Available tools: {known}"}))
                     continue
-                try:
-                    output = await execute(spec.name, call.args)
-                    outcome.results[spec.name] = output
-                except Exception as exc:
-                    output = {"error": str(exc)}
                 outcome.calls.append((spec.name, call.args))
-                outputs.append((call, output))
-            session.add_results(outputs)
+                if ok:
+                    add_result(outcome.results, spec.name, output)
+            session.add_results([(call, output) for call, (_, output, _) in zip(calls, outputs)])
         return outcome
     except Exception as exc:
         logger.warning("LLM tool calling failed: %s", exc)
         if trace is not None:
             trace.llm_error = f"{type(exc).__name__}: {exc}"[:500]
         return None
+
+
+async def continue_conversation(session: Any, text: str, trace: Trace | None = None) -> str:
+    """Send one more instruction in an existing conversation and return the reply's text."""
+    session.add_user(text)
+    reply, _ = await _timed_generate(session, trace)
+    return reply.strip()
 
 
 async def select_tools(

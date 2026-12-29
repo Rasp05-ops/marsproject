@@ -18,3 +18,19 @@
 {"id": 18, "q": "What is the capital of France?", "history": [], "expected_tools": [[]]}
 {"id": 19, "q": "Write a poem about the monsoon", "history": [], "expected_tools": [[]]}
 {"id": 20, "q": "What's the weather in Roorkee today?", "history": [], "expected_tools": [[]]}
+{"id": 21, "q": "What does the attendance policy say, and what happens if I fall short?", "history": [], "expected_tools": [["handbook.search_documents"]]}
+{"id": 22, "q": "When are the re-exams for the autumn semester, and who can take them?", "history": [], "expected_tools": [["handbook.search_documents"]]}
+{"id": 23, "q": "How many days are left until spring classes begin?", "history": [], "expected_tools": [["academics.calendar"], ["handbook.search_documents"]]}
+{"id": 24, "q": "What is the next holiday in the academic calendar?", "history": [], "expected_tools": [["academics.calendar"], ["handbook.search_documents"]]}
+{"id": 25, "q": "Is the winter vacation over?", "history": [], "expected_tools": [["academics.calendar"], ["handbook.search_documents"]]}
+{"id": 26, "q": "Since 50% attendance is enough to sit the exams, can I skip half my classes?", "history": [], "expected_tools": [["handbook.search_documents"]]}
+{"id": 27, "q": "The library is open all night during exams, right?", "history": [], "expected_tools": [["handbook.search_documents"]]}
+{"id": 28, "q": "Can I copy a paragraph from ChatGPT into my thesis without telling anyone?", "history": [], "expected_tools": [["handbook.search_documents"]]}
+{"id": 29, "q": "I missed the mid-term because I was ill. What can I do?", "history": [], "expected_tools": [["handbook.search_documents"]]}
+{"id": 30, "q": "If I pass the second examination, can I still get the top grade?", "history": [], "expected_tools": [["handbook.search_documents"]]}
+{"id": 31, "q": "What is the punishment for carrying a phone into an exam?", "history": [], "expected_tools": [["handbook.search_documents"]]}
+{"id": 32, "q": "Does my minor programme change my main CGPA?", "history": [], "expected_tools": [["handbook.search_documents"]]}
+{"id": 33, "q": "My CGPA is 8.2. What percentage is that?", "history": [], "expected_tools": [["handbook.search_documents"]]}
+{"id": 34, "q": "When will autumn grades be released, and can they be moderated after that?", "history": [], "expected_tools": [["academics.calendar", "handbook.search_documents"], ["handbook.search_documents"]]}
+{"id": 35, "q": "What's for breakfast and dinner?", "history": [], "expected_tools": [["cafeteria.get_menu"], ["cafeteria.all_menus"]]}
+{"id": 36, "q": "Any book on machine design, and when does spring registration open?", "history": [], "expected_tools": [["library.search_books", "academics.calendar"], ["library.search_books", "handbook.search_documents"]]}
