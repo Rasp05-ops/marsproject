@@ -113,7 +113,16 @@ The gap between the two keyword numbers is overfitting to the development set: p
 python -m evals.run_retrieval_eval --show-misses
 ```
 
-28 questions, each labeled with the documents that answer it. Reports document-level recall@1/3/5 and MRR, for BM25 with and without query expansion. Questions whose documents are not ingested yet are skipped and counted. With only the seed notes (3 documents, 16 answerable questions): recall@1 93.8%, recall@3 100%, MRR 0.969. That is an easy setting; run the ingest first for the meaningful number over all 28 questions.
+28 questions, each labeled with the documents that answer it. Reports document-level recall@1/3/5 and MRR, for BM25 with and without query expansion. Questions whose documents are not ingested yet are skipped and counted. Run the ingest first: the seed notes alone answer only 16 of the questions.
+
+All 16 documents ingested (97 passages with the seed notes), 28 questions, measured 29 December 2026:
+
+| Configuration | recall@1 | recall@3 | recall@5 | MRR |
+| --- | --- | --- | --- | --- |
+| BM25 | 96.4% | 96.4% | 96.4% | 0.964 |
+| BM25 + query expansion (used by the app) | 92.9% | 96.4% | 96.4% | 0.946 |
+
+The two differ by one question, so this set does not show that expansion helps. "When will grades be communicated to students?" misses in both.
 
 ### Answer quality (end to end, LLM judge)
 
