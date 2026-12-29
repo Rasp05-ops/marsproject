@@ -19,7 +19,7 @@ def run(coro):
 @pytest.fixture(autouse=True)
 def offline(monkeypatch):
     # No network: library search falls back to labeled mock records, notices to mock notices.
-    monkeypatch.setattr(llm, "_make_session", lambda tools, provider: None)
+    monkeypatch.setattr(llm, "_make_session", lambda *args: None)
     import app.mcp_servers.library as library
     import app.mcp_servers.notices as notices
     import httpx
@@ -87,7 +87,7 @@ class FakeSession:
 
 def test_llm_tool_loop_rejects_invented_tools_and_counts_tokens(monkeypatch):
     session = FakeSession()
-    monkeypatch.setattr(llm, "_make_session", lambda tools, provider: session)
+    monkeypatch.setattr(llm, "_make_session", lambda *args: session)
     history = [{"role": "user", "text": "What's for lunch?"}, {"role": "assistant", "text": "MOCK DATA: rice."}]
     response = run(assistant.run_assistant("and dinner?", history=history))
     assert response["answer"].startswith("MOCK DATA")
@@ -106,7 +106,7 @@ def test_llm_failure_falls_back_and_reports_error(monkeypatch):
         def generate(self):
             raise RuntimeError("quota exceeded")
 
-    monkeypatch.setattr(llm, "_make_session", lambda tools, provider: Broken())
+    monkeypatch.setattr(llm, "_make_session", lambda *args: Broken())
     response = run(assistant.run_assistant("What's for lunch?"))
     assert response["trace"]["routing"] == "keyword"
     assert "quota exceeded" in response["trace"]["llm_error"]

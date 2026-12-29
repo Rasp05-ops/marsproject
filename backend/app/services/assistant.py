@@ -3,7 +3,9 @@
 1. Greetings and help prompts get a canned reply (no LLM, no tools).
 2. Otherwise the LLM gets the tools discovered from the MCP servers and the recent
    conversation, and calls tools natively until it can answer.
-3. If no LLM is configured or the call fails, the keyword router picks tools (using
+3. If CHECKER_ENABLED, a second agent checks answers that rest on official documents or
+   dates, and the first agent revises what it could not support (app/services/checker.py).
+4. If no LLM is configured or the call fails, the keyword router picks tools (using
    the previous user turn for short follow-ups) and a template writes the answer.
 
 Every request produces a trace (latency, tool timings, tokens, routing, errors) that
@@ -20,7 +22,7 @@ from app.core.answers import answer_from_results
 from app.core.keyword_router import NO_ROUTE_ANSWER, canned_answer, route_with_history
 from app.core.tracing import Trace, metrics
 from app.mcp_servers import SERVERS
-from app.services import llm, mcp_registry
+from app.services import checker, llm, mcp_registry
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +67,9 @@ async def run_assistant(
     message: str,
     provider: str | None = None,
     history: list[dict[str, str]] | None = None,
+    check: bool | None = None,
 ) -> dict[str, Any]:
+    """Answer one message. `check` turns the checker agent on or off; None follows CHECKER_ENABLED."""
     trace = Trace()
 
     direct_answer = canned_answer(message)
@@ -81,6 +85,9 @@ async def run_assistant(
     if loop is not None:
         trace.routing = "llm"
         trace.rejected_tools = loop.rejected
+        # 2. The checker agent verifies answers about rules and official dates.
+        if (checker.CHECKER_ENABLED if check is None else check) and loop.answer and checker.needs_check(loop.results):
+            loop.answer = await checker.check_answer(message, history, loop, tools, call_tool, provider, trace)
         answer = loop.answer or (answer_from_results(message, loop.results) if loop.results else "")
         if answer:
             return _response(
@@ -92,7 +99,7 @@ async def run_assistant(
                 provider,
             )
 
-    # 2. Keyword routing when no LLM is configured or the LLM call failed.
+    # 3. Keyword routing when no LLM is configured or the LLM call failed.
     routed, used_history = route_with_history(message, history)
     trace.routing = "keyword+history" if used_history else "keyword"
     if not routed:

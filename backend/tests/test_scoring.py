@@ -1,6 +1,6 @@
 import math
 
-from evals.scoring import RoutingScorer, mcnemar_exact, retrieval_metrics, wilson_interval
+from evals.scoring import RoutingScorer, compare_faithful, mcnemar_exact, retrieval_metrics, wilson_interval
 
 
 def test_routing_scorer_exact_and_server_accuracy():
@@ -31,3 +31,11 @@ def test_retrieval_metrics():
     assert metrics["recall@1"] == 1 / 3
     assert metrics["recall@3"] == 2 / 3
     assert math.isclose(metrics["mrr"], (1 + 1 / 2) / 3)  # duplicate "b" does not push "a" down
+
+
+def test_compare_faithful_pairs_answers():
+    without = [{"faithfulness": f} for f in (0.5, 1.0, 1.0, None)]
+    with_checker = [{"faithfulness": f} for f in (1.0, 1.0, 0.8, 1.0)]
+    result = compare_faithful(without, with_checker)
+    assert (result["pairs"], result["only_with_checker"], result["only_without_checker"]) == (3, 1, 1)
+    assert result["mcnemar_p"] == 1.0
